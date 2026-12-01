@@ -438,7 +438,7 @@ const AcceptationMission: React.FC = () => {
             {section.fields.map((f) => (
               <React.Fragment key={f.field}>
                 <span className="manuel-grid-label">{f.label}</span>
-                <div>{f.radio ? renderRiskRadio(f.field) : renderCheckbox(f.field, "")}</div>
+                <div>{"radio" in f && f.radio ? renderRiskRadio(f.field) : renderCheckbox(f.field, "")}</div>
                 <div></div>
                 <div></div>
               </React.Fragment>

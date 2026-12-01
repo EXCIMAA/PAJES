@@ -6,7 +6,6 @@ import { format } from "date-fns";
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
 import { Trash2, Plus, FileText } from "lucide-react";
-import { cn } from "../../lib/utils";
 
 interface ExpenseLine {
   id?: string;

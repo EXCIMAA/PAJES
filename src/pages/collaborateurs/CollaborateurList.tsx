@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Users, UserCheck, Archive, Plus, UserCircle, Lock } from "lucide-react";
+import { UserCheck, Archive, Plus, UserCircle, Lock } from "lucide-react";
 import { dbApi } from "../../lib/apiClient";
 import { format } from "date-fns";
 import { useAuth } from "../../contexts/AuthContext";

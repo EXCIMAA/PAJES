@@ -9,7 +9,7 @@ import {
   Upload,
   Trash2,
   UserCircle,
-  IdCard,
+  Contact,
   Briefcase,
   FolderOpen,
   Star,
@@ -17,7 +17,6 @@ import {
   UserPlus,
   ChevronDown,
   ChevronUp,
-  Eye,
   RefreshCw,
   FileUp,
 } from "lucide-react";
@@ -750,7 +749,7 @@ const CollaborateurFiche: React.FC = () => {
         {/* ===== PERSONNELLE ===== */}
         <div className="card p-5 mb-5">
           <h3 className="text-base font-semibold text-primary mb-4 flex items-center gap-2">
-            <IdCard className="w-4 h-4" /> Informations personnelles
+            <Contact className="w-4 h-4" /> Informations personnelles
           </h3>
 
           <div className="flex items-center gap-5 flex-wrap mb-4">

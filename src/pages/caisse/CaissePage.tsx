@@ -7,7 +7,6 @@ import { format } from "date-fns";
 import html2canvas from "html2canvas";
 import jsPDF from "jspdf";
 import {
-  Wallet,
   TrendingUp,
   TrendingDown,
   FileText,
