@@ -1,0 +1,225 @@
+"""AI Center API — Phase 1.
+
+Every endpoint in this router requires an authenticated super_admin.
+This is the initial access policy from the master prompt and is enforced
+server-side on every request via require_admin. Contextual/module-level
+checks arrive in Phase 5 with the contextual assistants.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.ai.registry import AgentCatalogService, ProviderRegistryService, ProviderError
+from app.ai.models import AIAgent, AIModel, AIProvider
+from app.ai.schemas import (
+    AgentResponse,
+    ChatRequest,
+    ChatResponse,
+    ConnectivityResponse,
+    ModelCreate,
+    ModelResponse,
+    ProviderCreate,
+    ProviderResponse,
+    ProviderUpdate,
+)
+from app.database import get_db
+from app.models.auth import Profile
+from app.permissions.enforcer import require_admin
+
+router = APIRouter(prefix="/ai", tags=["ai"])
+
+DbDep = Annotated[Session, Depends(get_db)]
+SuperAdminDep = Annotated[Profile, Depends(require_admin)]
+
+
+# ── Dashboard ─────────────────────────────────────────────────────────────
+@router.get("/dashboard")
+def ai_dashboard(profile: SuperAdminDep, db: DbDep) -> dict:
+    registry = ProviderRegistryService(db)
+    providers = registry.list_providers()
+    default_provider = registry.get_default_provider()
+    return {
+        "providers": {
+            "total": len(providers),
+            "active": sum(1 for p in providers if p.is_active),
+        },
+        "models": {"total": len(registry.list_models())},
+        "agents": {"total": len(AgentCatalogService(db).list_agents())},
+        "default_provider": (
+            {"id": default_provider.id, "name": default_provider.name}
+            if default_provider
+            else None
+        ),
+    }
+
+
+# ── Providers ─────────────────────────────────────────────────────────────
+@router.get("/providers", response_model=list[ProviderResponse])
+def list_providers(profile: SuperAdminDep, db: DbDep):
+    return ProviderRegistryService(db).list_providers()
+
+
+@router.post("/providers", response_model=ProviderResponse,
+             status_code=status.HTTP_201_CREATED)
+def create_provider(body: ProviderCreate, profile: SuperAdminDep, db: DbDep):
+    try:
+        return ProviderRegistryService(db).create_provider(
+            name=body.name,
+            display_name=body.display_name,
+            provider_type=body.provider_type,
+            base_url=body.base_url,
+            api_key=body.api_key,
+            created_by=profile.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.patch("/providers/{provider_id}", response_model=ProviderResponse)
+def update_provider(provider_id: str, body: ProviderUpdate,
+                    profile: SuperAdminDep, db: DbDep):
+    provider = ProviderRegistryService(db).get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    return ProviderRegistryService(db).update_provider(
+        provider,
+        display_name=body.display_name,
+        base_url=body.base_url,
+        api_key=body.api_key,
+        is_active=body.is_active,
+    )
+
+
+@router.post("/providers/{provider_id}/test", response_model=ConnectivityResponse)
+def test_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
+    provider = ProviderRegistryService(db).get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    return ProviderRegistryService(db).test_provider(provider)
+
+
+@router.post("/providers/{provider_id}/set-default", response_model=ProviderResponse)
+def set_default_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
+    provider = ProviderRegistryService(db).get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    try:
+        return ProviderRegistryService(db).set_default(provider)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.delete("/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
+    provider = ProviderRegistryService(db).get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    ProviderRegistryService(db).delete_provider(provider)
+
+
+# ── Models ────────────────────────────────────────────────────────────────
+@router.get("/models", response_model=list[ModelResponse])
+def list_models(
+    profile: SuperAdminDep,
+    db: DbDep,
+    provider_id: str | None = None,
+):
+    return ProviderRegistryService(db).list_models(provider_id)
+
+
+@router.post("/providers/{provider_id}/models", response_model=ModelResponse,
+             status_code=status.HTTP_201_CREATED)
+def register_model(provider_id: str, body: ModelCreate,
+                   profile: SuperAdminDep, db: DbDep):
+    registry = ProviderRegistryService(db)
+    provider = registry.get_provider(provider_id)
+    if not provider:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
+    return registry.register_model(
+        provider,
+        model_key=body.model_key,
+        display_name=body.display_name,
+        supports_streaming=body.supports_streaming,
+        supports_vision=body.supports_vision,
+        supports_tools=body.supports_tools,
+        supports_files=body.supports_files,
+        context_window=body.context_window,
+        default_max_tokens=body.default_max_tokens,
+    )
+
+
+@router.post("/models/{model_id}/set-default", response_model=ModelResponse)
+def set_default_model(model_id: str, profile: SuperAdminDep, db: DbDep):
+    model = db.get(AIModel, model_id)
+    if not model:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Model not found")
+    try:
+        return ProviderRegistryService(db).set_default_model(model)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+# ── Agents ────────────────────────────────────────────────────────────────
+@router.get("/agents", response_model=list[AgentResponse])
+def list_agents(profile: SuperAdminDep, db: DbDep):
+    catalog = AgentCatalogService(db)
+    catalog.seed()
+    return catalog.list_agents()
+
+
+# ── Chat (minimal Phase 1 generation; memory arrives in Phase 2) ─────────
+@router.post("/chat", response_model=ChatResponse)
+def chat(body: ChatRequest, profile: SuperAdminDep, db: DbDep):
+    registry = ProviderRegistryService(db)
+    if body.provider_id:
+        provider = registry.get_provider(body.provider_id)
+    else:
+        provider = registry.get_default_provider()
+    if not provider or not provider.is_active:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="No active AI provider configured",
+        )
+    model_key = body.model_key
+    if not model_key:
+        default_model = (
+            db.query(AIModel)
+            .filter(AIModel.provider_id == provider.id, AIModel.is_active.is_(True))
+            .first()
+        )
+        model_key = default_model.model_key if default_model else None
+    if not model_key:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail="No model selected and no active default model",
+        )
+    system_prompt: str | None = None
+    agent = db.query(AIAgent).filter(AIAgent.code == body.agent_code).first()
+    if agent:
+        system_prompt = agent.system_prompt
+    try:
+        result = registry.generate(
+            provider=provider, model_key=model_key,
+            prompt=body.prompt, system_prompt=system_prompt,
+        )
+    except ProviderError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+        ) from exc
+    return ChatResponse(
+        text=result.text,
+        provider=provider.provider_type,
+        model_key=model_key,
+        prompt_tokens=result.prompt_tokens,
+        completion_tokens=result.completion_tokens,
+    )
+
+
+# ── Health ────────────────────────────────────────────────────────────────
+@router.get("/health")
+def ai_health(profile: SuperAdminDep) -> dict:
+    return {"status": "ok", "phase": 1, "memory": "planned", "tools": "planned"}

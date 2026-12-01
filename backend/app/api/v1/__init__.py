@@ -6,6 +6,7 @@ directly in main.py (mounted under /api/v1/health).
 
 from fastapi import APIRouter
 
+from app.ai.api import router as ai_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.business_intelligence import router as business_intelligence_router
 from app.api.v1.clients import router as clients_router
@@ -19,6 +20,7 @@ from app.api.v1.suppliers import router as suppliers_router
 from app.api.v1.users import router as users_router
 
 router = APIRouter()
+router.include_router(ai_router)
 router.include_router(auth_router)
 router.include_router(business_intelligence_router)
 router.include_router(clients_router)

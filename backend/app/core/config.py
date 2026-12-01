@@ -92,6 +92,17 @@ class Settings(BaseSettings):
     s3_secret_key: str | None = None
     storage_max_upload_bytes: int = 20 * 1024 * 1024
 
+    # ── AI Center ───────────────────────────────────────────────────────────
+    # Provider API keys are stored encrypted (Fernet) in the ai_providers
+    # table and are never returned by the API. Env vars are only a bootstrap
+    # convenience for local development.
+    ai_request_timeout_seconds: int = 120
+    ai_max_context_messages: int = 20
+    ai_openai_api_key: str | None = None
+    ai_anthropic_api_key: str | None = None
+    ai_gemini_api_key: str | None = None
+    ai_ollama_base_url: str = "http://localhost:11434"
+
     # ── Power BI Embedded ──────────────────────────────────────────────────
     powerbi_tenant_id: str | None = None
     powerbi_client_id: str | None = None
