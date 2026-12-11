@@ -5,7 +5,8 @@ import {
   Search,
   Plus,
   Eye,
-  Trash2,
+  Archive,
+  ArchiveRestore,
   CheckCircle,
   Heart,
   LayoutGrid,
@@ -44,7 +45,9 @@ import {
 
 // ==================== TYPES LOCAUX ====================
 
-type AssetStatus = "Draft" | "Active" | "In_Maintenance" | "Disposed";
+type AssetBaseStatus = "Draft" | "Active" | "In_Maintenance" | "Disposed";
+type AssetStatus = AssetBaseStatus | "Archived" | `Archived_${AssetBaseStatus}`;
+type AssetStatusFilter = "all" | AssetBaseStatus | "Archived";
 type AmortizationMethod = "lineaire" | "degressif";
 
 interface ExtendedFixedAsset {
@@ -97,7 +100,7 @@ interface AssetDisposal {
 
 export function FixedAssetsPage() {
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | AssetStatus>("all");
+  const [statusFilter, setStatusFilter] = useState<AssetStatusFilter>("all");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedAsset, setSelectedAsset] = useState<ExtendedFixedAsset | null>(
@@ -117,6 +120,15 @@ export function FixedAssetsPage() {
     Active: t("status.active"),
     In_Maintenance: t("status.maintenance"),
     Disposed: t("status.disposed"),
+    Archived: t("status.archived"),
+  };
+
+  const isArchived = (status: string) =>
+    status === "Archived" || status.startsWith("Archived_");
+  const getStatusLabel = (status: string) => {
+    if (!status.startsWith("Archived_")) return statusLabels[status] ?? status;
+    const previousStatus = status.slice("Archived_".length);
+    return `${t("status.archived")} (${statusLabels[previousStatus] ?? previousStatus})`;
   };
 
   const categoryOptions = [
@@ -185,6 +197,7 @@ export function FixedAssetsPage() {
     { value: "Active", label: t("status.active") },
     { value: "In_Maintenance", label: t("status.maintenance") },
     { value: "Disposed", label: t("status.disposed") },
+    { value: "Archived", label: t("status.archived") },
   ];
 
   const [viewMode, setViewMode] = useState<"list" | "dashboard">("list");
@@ -297,7 +310,7 @@ export function FixedAssetsPage() {
     {} as Record<string, number>,
   );
   const statusChartData = Object.entries(statusData).map(([name, value]) => ({
-    name: statusLabels[name] ?? name,
+    name: getStatusLabel(name),
     value,
   }));
 
@@ -329,7 +342,13 @@ export function FixedAssetsPage() {
     const matchSearch =
       (a.asset_name?.toLowerCase() || "").includes(search.toLowerCase()) ||
       (a.asset_code?.toLowerCase() || "").includes(search.toLowerCase());
-    const matchStatus = statusFilter === "all" || a.status === statusFilter;
+    const archived = isArchived(a.status);
+    const matchStatus =
+      statusFilter === "all"
+        ? !archived
+        : statusFilter === "Archived"
+          ? archived
+          : !archived && a.status === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -440,26 +459,76 @@ export function FixedAssetsPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const handleArchive = async (asset: ExtendedFixedAsset) => {
     const confirmed = await confirm({
-      title: t("fixedAssets.confirmDelete"),
-      message: "Cette action est irréversible.",
-      variant: "danger",
-      confirmLabel: "Supprimer",
-      cancelLabel: "Annuler",
+      title: t("fixedAssets.confirmArchive"),
+      message: t("fixedAssets.confirmArchiveMessage"),
+      variant: "warning",
+      confirmLabel: t("fixedAssets.archive"),
+      cancelLabel: t("common.cancel"),
     });
     if (!confirmed) return;
     try {
-      await dbApi.remove("fixed_assets", id);
+      await dbApi.remove("fixed_assets", asset.id);
+      const archivedStatus = `Archived_${asset.status}` as AssetStatus;
+      setSelectedAsset((current) =>
+        current?.id === asset.id
+          ? { ...current, status: archivedStatus }
+          : current,
+      );
       void addNotification({
-        title: t("fixedAssets.notifications.deletedTitle"),
-        message: t("fixedAssets.notifications.deletedMessage"),
+        title: t("fixedAssets.notifications.archivedTitle"),
+        message: t("fixedAssets.notifications.archivedMessage", {
+          name: asset.asset_name,
+        }),
         type: "asset",
       });
+      notify.success(
+        t("fixedAssets.notifications.archivedMessage", {
+          name: asset.asset_name,
+        }),
+      );
       refetch();
-    } catch (err: any) {
-      notify.error("Erreur : " + err.message);
-      console.error("Delete error:", err);
+    } catch (err: unknown) {
+      notify.error(
+        "Erreur : " +
+          (err instanceof Error ? err.message : t("errors.generic")),
+      );
+      console.error("Archive error:", err);
+    }
+  };
+
+  const handleRestore = async (asset: ExtendedFixedAsset) => {
+    const restoredStatus =
+      asset.status.startsWith("Archived_")
+        ? asset.status.slice("Archived_".length)
+        : "Active";
+    try {
+      await dbApi.update("fixed_assets", asset.id, { status: restoredStatus });
+      setSelectedAsset((current) =>
+        current?.id === asset.id
+          ? { ...current, status: restoredStatus as AssetStatus }
+          : current,
+      );
+      void addNotification({
+        title: t("fixedAssets.notifications.restoredTitle"),
+        message: t("fixedAssets.notifications.restoredMessage", {
+          name: asset.asset_name,
+        }),
+        type: "asset",
+      });
+      notify.success(
+        t("fixedAssets.notifications.restoredMessage", {
+          name: asset.asset_name,
+        }),
+      );
+      refetch();
+    } catch (err: unknown) {
+      notify.error(
+        "Erreur : " +
+          (err instanceof Error ? err.message : t("errors.generic")),
+      );
+      console.error("Restore error:", err);
     }
   };
 
@@ -617,7 +686,7 @@ export function FixedAssetsPage() {
             {statusFilterOptions.map((option) => (
               <button
                 key={option.value}
-                onClick={() => setStatusFilter(option.value as any)}
+                onClick={() => setStatusFilter(option.value as AssetStatusFilter)}
                 className={cn(
                   "px-3 py-2 rounded-lg text-sm transition-colors",
                   statusFilter === option.value
@@ -702,32 +771,34 @@ export function FixedAssetsPage() {
                                     : "warning"
                             }
                           >
-                            {statusLabels[asset.status] ?? asset.status}
+                            {getStatusLabel(asset.status)}
                           </Badge>
                           {/* ✅ WRAPPED: Status change select (edit) */}
-                          <ProtectedAction
-                            module="immobilisations"
-                            action="edit"
-                          >
-                            <select
-                              value={asset.status || "Draft"}
-                              onChange={(e) =>
-                                handleStatusChange(asset.id, e.target.value)
-                              }
-                              className="text-xs bg-slate-700 border border-slate-600 rounded px-1 py-0.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                          {!isArchived(asset.status) && (
+                            <ProtectedAction
+                              module="immobilisations"
+                              action="edit"
                             >
-                              <option value="Draft">{t("status.draft")}</option>
-                              <option value="Active">
-                                {t("status.active")}
-                              </option>
-                              <option value="In_Maintenance">
-                                {t("status.maintenance")}
-                              </option>
-                              <option value="Disposed">
-                                {t("status.disposed")}
-                              </option>
-                            </select>
-                          </ProtectedAction>
+                              <select
+                                value={asset.status || "Draft"}
+                                onChange={(e) =>
+                                  handleStatusChange(asset.id, e.target.value)
+                                }
+                                className="text-xs bg-slate-700 border border-slate-600 rounded px-1 py-0.5 text-slate-200 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                              >
+                                <option value="Draft">{t("status.draft")}</option>
+                                <option value="Active">
+                                  {t("status.active")}
+                                </option>
+                                <option value="In_Maintenance">
+                                  {t("status.maintenance")}
+                                </option>
+                                <option value="Disposed">
+                                  {t("status.disposed")}
+                                </option>
+                              </select>
+                            </ProtectedAction>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -779,20 +850,34 @@ export function FixedAssetsPage() {
                                   <CheckCircle className="w-4 h-4" />
                                 </button>
                               </ProtectedAction>
-                              {/* ✅ WRAPPED: Delete */}
-                              <ProtectedAction
-                                module="immobilisations"
-                                action="delete"
-                              >
-                                <button
-                                  onClick={() => handleDelete(asset.id)}
-                                  className="text-red-400 hover:text-red-300"
-                                  title={t("common.delete")}
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </ProtectedAction>
                             </>
+                          )}
+                          {isArchived(asset.status) ? (
+                            <ProtectedAction
+                              module="immobilisations"
+                              action="edit"
+                            >
+                              <button
+                                onClick={() => handleRestore(asset)}
+                                className="text-emerald-400 hover:text-emerald-300"
+                                title={t("fixedAssets.restore")}
+                              >
+                                <ArchiveRestore className="w-4 h-4" />
+                              </button>
+                            </ProtectedAction>
+                          ) : (
+                            <ProtectedAction
+                              module="immobilisations"
+                              action="delete"
+                            >
+                              <button
+                                onClick={() => handleArchive(asset)}
+                                className="text-amber-400 hover:text-amber-300"
+                                title={t("fixedAssets.archive")}
+                              >
+                                <Archive className="w-4 h-4" />
+                              </button>
+                            </ProtectedAction>
                           )}
                         </div>
                       </td>
@@ -1422,9 +1507,34 @@ export function FixedAssetsPage() {
                 </div>
                 <div>
                   <span className="text-slate-400">{t("common.status")}</span>{" "}
-                  {statusLabels[selectedAsset.status] ?? selectedAsset.status}
+                  {getStatusLabel(selectedAsset.status)}
                 </div>
                 <div className="col-span-2 flex gap-2 mt-2">
+                  {isArchived(selectedAsset.status) ? (
+                    <ProtectedAction
+                      module="immobilisations"
+                      action="edit"
+                    >
+                      <button
+                        onClick={() => handleRestore(selectedAsset)}
+                        className="btn-primary text-sm"
+                      >
+                        {t("fixedAssets.restore")}
+                      </button>
+                    </ProtectedAction>
+                  ) : (
+                    <ProtectedAction
+                      module="immobilisations"
+                      action="delete"
+                    >
+                      <button
+                        onClick={() => handleArchive(selectedAsset)}
+                        className="btn-secondary text-sm"
+                      >
+                        {t("fixedAssets.archive")}
+                      </button>
+                    </ProtectedAction>
+                  )}
                   {selectedAsset.status === "Draft" && (
                     // ✅ WRAPPED: Validate (edit)
                     <ProtectedAction module="immobilisations" action="edit">

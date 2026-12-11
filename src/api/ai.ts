@@ -38,4 +38,7 @@ export const aiApi = {
       timeoutMs: 180_000,
     });
   },
+  stream(body: AiGenerateRequest, signal: AbortSignal) {
+    return api.postStream("/ai/generate/stream", body, signal);
+  },
 };

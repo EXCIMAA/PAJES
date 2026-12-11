@@ -47,6 +47,25 @@ password credentials; see `sql/proposals/auth_storage_migration.proposal.sql`
 and the migration checklist. Do not claim existing-user authentication or
 live PostgreSQL integration until both are provisioned and tested.
 
+## File privacy and accounting history
+
+File uploads validate bucket-relative paths. Upload bucket and folder are sent
+as query parameters. Dossier uploads also identify the collaborator and dossier
+item so the server can require `create` for a first upload or `edit` for a
+replacement. Downloads, deletion, and dossier-row access are checked against
+the owning collaborator and module. Discipline and medical dossier items
+require `collaborateur_hr`; other dossier items require
+`collaborateur_documents`. Legacy Supabase object links with a matching private
+local file are served through the local authenticated file endpoint without
+replacing the original source URL.
+
+Deleting a `fixed_assets` row through the generic table API archives it by
+prefixing its prior status with `Archived_`; it does not physically delete the
+asset or cascade into depreciation history. Restoring the asset means updating
+its status to the value after that prefix. New `APPROVISIONNEMENT` caisse
+records always use `NGATCHA PATRICK` as `recu_de`; existing receipt values are
+preserved and cannot be changed through the generic update endpoint.
+
 Power BI Embedded is optional. Configure the following backend environment
 variables only after creating an Entra service principal and assigning it the
 required Power BI tenant/workspace access:

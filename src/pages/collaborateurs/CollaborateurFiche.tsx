@@ -501,6 +501,7 @@ interface Score {
 }
 
 interface DossierItem {
+  id?: string;
   item_key: string;
   checked: boolean;
   document_url?: string | null;
@@ -687,8 +688,9 @@ const CollaborateurFiche: React.FC = () => {
       );
 
       const dossierMap: Record<string, DossierItem> = {};
-      (dossierData || []).forEach((item: any) => {
+      (dossierData || []).forEach((item) => {
         dossierMap[item.item_key] = {
+          id: item.id,
           item_key: item.item_key,
           checked: item.checked,
           document_url: item.document_url,
@@ -744,12 +746,17 @@ const CollaborateurFiche: React.FC = () => {
     });
 
     try {
-      await dbApi.upsert("dossier_collaborateur", {
+      const saved = await dbApi.upsert<DossierItem>("dossier_collaborateur", {
+        id: current.id,
         collaborateur_id: id,
         item_key: itemKey,
         checked: newChecked,
         document_url: current.document_url || null,
       });
+      setDossier((previous) => ({
+        ...previous,
+        [itemKey]: { ...current, id: saved.id },
+      }));
     } catch (err: any) {
       console.error("Détails complets :", err);
       setDossier({ ...dossier, [itemKey]: current });
@@ -769,9 +776,12 @@ const CollaborateurFiche: React.FC = () => {
       const uploaded = await fileApi.upload(file, {
         bucket: "documents",
         folder: "dossiers",
+        collaborateurId: id!,
+        itemKey,
       });
 
-      await dbApi.upsert("dossier_collaborateur", {
+      const saved = await dbApi.upsert<DossierItem>("dossier_collaborateur", {
+        id: dossier[itemKey]?.id,
         collaborateur_id: id,
         item_key: itemKey,
         checked: true,
@@ -781,6 +791,7 @@ const CollaborateurFiche: React.FC = () => {
       setDossier({
         ...dossier,
         [itemKey]: {
+          id: saved.id,
           item_key: itemKey,
           checked: true,
           document_url: uploaded.storage_path,
@@ -815,6 +826,8 @@ const CollaborateurFiche: React.FC = () => {
       const uploaded = await fileApi.upload(file, {
         bucket: "documents",
         folder: "dossiers",
+        collaborateurId: id!,
+        itemKey,
       });
 
       const oldPath = dossier[itemKey]?.document_url;
@@ -830,7 +843,8 @@ const CollaborateurFiche: React.FC = () => {
         }
       }
 
-      await dbApi.upsert("dossier_collaborateur", {
+      const saved = await dbApi.upsert<DossierItem>("dossier_collaborateur", {
+        id: dossier[itemKey]?.id,
         collaborateur_id: id,
         item_key: itemKey,
         checked: true,
@@ -840,6 +854,7 @@ const CollaborateurFiche: React.FC = () => {
       setDossier({
         ...dossier,
         [itemKey]: {
+          id: saved.id,
           item_key: itemKey,
           checked: true,
           document_url: uploaded.storage_path,
@@ -865,7 +880,8 @@ const CollaborateurFiche: React.FC = () => {
     });
     if (!deleted) return;
     try {
-      await dbApi.upsert("dossier_collaborateur", {
+      const saved = await dbApi.upsert<DossierItem>("dossier_collaborateur", {
+        id: dossier[itemKey]?.id,
         collaborateur_id: id,
         item_key: itemKey,
         checked: false,
@@ -874,7 +890,12 @@ const CollaborateurFiche: React.FC = () => {
 
       setDossier({
         ...dossier,
-        [itemKey]: { item_key: itemKey, checked: false, document_url: null },
+        [itemKey]: {
+          id: saved.id,
+          item_key: itemKey,
+          checked: false,
+          document_url: null,
+        },
       });
     } catch (err) {
       console.error(err);

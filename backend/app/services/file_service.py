@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import HTTPException, status, UploadFile
+from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
@@ -52,11 +53,37 @@ def _storage_root() -> str:
     return settings.storage_local_dir
 
 
+def _is_within_storage_root(path: str) -> bool:
+    root = os.path.realpath(_storage_root())
+    full_path = os.path.realpath(path)
+    try:
+        return os.path.commonpath((root, full_path)) == root
+    except ValueError:
+        return False
+
+
 def _ensure_storage_dir(bucket: str) -> str:
     root = _storage_root()
     bucket_dir = os.path.join(root, bucket)
     os.makedirs(bucket_dir, exist_ok=True)
     return bucket_dir
+
+
+def _validate_storage_location(bucket: str, folder: str) -> None:
+    component_pattern = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+    if not component_pattern.fullmatch(bucket):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid storage bucket.",
+        )
+    if folder and any(
+        not component_pattern.fullmatch(part) or part in {".", ".."}
+        for part in folder.replace("\\", "/").split("/")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid storage folder.",
+        )
 
 
 def _validate_file(file: UploadFile) -> str | None:
@@ -96,12 +123,15 @@ class FileService:
         folder: str = "general",
         uploaded_by: str | None = None,
     ) -> FileUploadResponse:
+        _validate_storage_location(bucket, folder)
+        folder = folder.replace("\\", "/")
         validation_error = _validate_file(file)
         if validation_error:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=validation_error)
 
         bucket_dir = _ensure_storage_dir(bucket)
-        ext = (file.filename or "file").split(".").pop().lower() if "." in (file.filename or "") else "bin"
+        filename = file.filename or "file"
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "bin"
         storage_filename = f"{uuid.uuid4()}.{ext}"
         storage_path = f"{folder}/{storage_filename}" if folder else storage_filename
         full_path = os.path.join(bucket_dir, storage_path)
@@ -178,12 +208,22 @@ class FileService:
     def get_file(self, file_id: str) -> FileMetadata | None:
         return self.db.query(FileMetadata).filter(FileMetadata.id == file_id).first()
 
+    def get_file_by_path(self, bucket: str, storage_path: str) -> FileMetadata | None:
+        return (
+            self.db.query(FileMetadata)
+            .filter(
+                FileMetadata.bucket == bucket,
+                FileMetadata.storage_path == storage_path,
+            )
+            .first()
+        )
+
     def get_file_path(self, file_id: str) -> tuple[FileMetadata, str] | None:
         row = self.get_file(file_id)
         if not row:
             return None
         full_path = os.path.join(_storage_root(), row.bucket, row.storage_path)
-        if not os.path.exists(full_path):
+        if not _is_within_storage_root(full_path) or not os.path.isfile(full_path):
             return None
         return row, full_path
 
@@ -192,6 +232,11 @@ class FileService:
         if not row:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
         full_path = os.path.join(_storage_root(), row.bucket, row.storage_path)
+        if not _is_within_storage_root(full_path):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Stored file path is invalid.",
+            )
         try:
             self.db.delete(row)
             self.db.commit()

@@ -38,10 +38,44 @@ export function DocumentLink({
           }
           return;
         }
+        if (/^https?:\/\//i.test(filePath)) {
+          const externalUrl = new URL(filePath);
+          const publicBucketPrefix = `/storage/v1/object/public/${bucket}/`;
+          if (
+            externalUrl.protocol === "https:" &&
+            externalUrl.hostname.endsWith(".supabase.co") &&
+            externalUrl.pathname.startsWith(publicBucketPrefix)
+          ) {
+            const storagePath = decodeURIComponent(
+              externalUrl.pathname.slice(publicBucketPrefix.length),
+            );
+            if (
+              storagePath
+                .split("/")
+                .some((segment) => !segment || segment === "." || segment === "..")
+            ) {
+              throw new Error("Invalid storage path.");
+            }
+            const params = new URLSearchParams({
+              path: storagePath,
+              bucket,
+            });
+            if (isMounted) {
+              setUrl(`/api/v1/files/download?${params.toString()}`);
+              setLoading(false);
+            }
+            return;
+          }
+          if (isMounted) {
+            setUrl(filePath);
+            setLoading(false);
+          }
+          return;
+        }
         // Fallback: construct URL from storage path
-        const resolvedPath = filePath.startsWith("/")
+        const resolvedPath = filePath.startsWith("/") && !filePath.startsWith("//")
           ? filePath
-          : `/api/v1/files/download?path=${encodeURIComponent(filePath)}`;
+          : `/api/v1/files/download?path=${encodeURIComponent(filePath)}&bucket=${encodeURIComponent(bucket)}`;
         if (isMounted) {
           setUrl(resolvedPath);
           setLoading(false);

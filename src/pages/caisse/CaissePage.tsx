@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import { ProtectedAction } from "../../components/auth/ProtectedAction"; // ✅ ADDED
 
+const REQUIRED_RECEIPT_COUNTERPARTY = "NGATCHA PATRICK";
+
 // ========== STYLES (unchanged) ==========
 const Container = styled.div`
   padding: 24px;
@@ -376,7 +378,7 @@ export const CaissePage: React.FC = () => {
   const [type, setType] = useState<"DEPENSE" | "APPROVISIONNEMENT">("DEPENSE");
   const [form, setForm] = useState({
     destinataire: "",
-    recu_de: "",
+    recu_de: REQUIRED_RECEIPT_COUNTERPARTY,
     somme: "",
     motif: "",
     lieu: "",
@@ -472,11 +474,6 @@ export const CaissePage: React.FC = () => {
       notify.error(t("errors.generic"));
       return;
     }
-    if (type === "APPROVISIONNEMENT" && !form.recu_de) {
-      notify.error(t("errors.generic"));
-      return;
-    }
-
     try {
       setSubmitting(true);
       const payload: any = {
@@ -494,7 +491,7 @@ export const CaissePage: React.FC = () => {
         payload.signature_beneficiaire = form.signature_beneficiaire;
         payload.recu_de = null;
       } else {
-        payload.recu_de = form.recu_de;
+        payload.recu_de = REQUIRED_RECEIPT_COUNTERPARTY;
         payload.destinataire = null;
         payload.motif = null;
         payload.signature_beneficiaire = null;
@@ -510,7 +507,7 @@ export const CaissePage: React.FC = () => {
 
       setForm({
         destinataire: "",
-        recu_de: "",
+        recu_de: REQUIRED_RECEIPT_COUNTERPARTY,
         somme: "",
         motif: "",
         lieu: "",
@@ -931,12 +928,12 @@ export const CaissePage: React.FC = () => {
               </>
             ) : (
               <Field>
-                <label>Reçu de M/Mme *</label>
+                <label>Tiers *</label>
                 <input
                   name="recu_de"
-                  value={form.recu_de}
-                  onChange={handleChange}
-                  placeholder="Nom complet"
+                  value={REQUIRED_RECEIPT_COUNTERPARTY}
+                  readOnly
+                  aria-readonly="true"
                   required
                 />
               </Field>
@@ -1026,7 +1023,7 @@ export const CaissePage: React.FC = () => {
               onClick={() => {
                 setForm({
                   destinataire: "",
-                  recu_de: "",
+                  recu_de: REQUIRED_RECEIPT_COUNTERPARTY,
                   somme: "",
                   motif: "",
                   lieu: "",

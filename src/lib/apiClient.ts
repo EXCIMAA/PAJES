@@ -81,13 +81,27 @@ export interface FileUploadResult {
 export const fileApi = {
   upload(
     file: File,
-    options?: { bucket?: string; folder?: string },
+    options?: {
+      bucket?: string;
+      folder?: string;
+      collaborateurId?: string;
+      itemKey?: string;
+    },
   ) {
     const formData = new FormData();
     formData.append("file", file);
-    if (options?.bucket) formData.append("bucket", options.bucket);
-    if (options?.folder) formData.append("folder", options.folder);
-    return api.post<FileUploadResult>("/files/upload", formData);
+    const params = new URLSearchParams();
+    if (options?.bucket) params.set("bucket", options.bucket);
+    if (options?.folder) params.set("folder", options.folder);
+    if (options?.collaborateurId) {
+      params.set("collaborateur_id", options.collaborateurId);
+    }
+    if (options?.itemKey) params.set("item_key", options.itemKey);
+    const query = params.toString();
+    return api.post<FileUploadResult>(
+      `/files/upload${query ? `?${query}` : ""}`,
+      formData,
+    );
   },
 
   list(options?: { bucket?: string; limit?: number; offset?: number }) {

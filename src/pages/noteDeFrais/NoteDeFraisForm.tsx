@@ -502,12 +502,49 @@ export const NoteDeFraisForm: React.FC<Props> = ({
         backgroundColor: "#ffffff",
         useCORS: true,
       });
-      const imgData = canvas.toDataURL("image/png");
+      if (canvas.width === 0 || canvas.height === 0) {
+        throw new Error("La note de frais ne contient aucun élément à exporter.");
+      }
       const pdf = new jsPDF("p", "mm", "a4");
-      const pdfWidth = 210;
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
-      pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
+      const contentWidth = 190;
+      const contentHeight = 277;
+      const sourcePageHeight = Math.floor(
+        (canvas.width * contentHeight) / contentWidth,
+      );
+
+      for (let offsetY = 0; offsetY < canvas.height; offsetY += sourcePageHeight) {
+        if (offsetY > 0) pdf.addPage();
+
+        const sliceHeight = Math.min(sourcePageHeight, canvas.height - offsetY);
+        const pageCanvas = document.createElement("canvas");
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = sliceHeight;
+        const context = pageCanvas.getContext("2d");
+        if (!context) throw new Error("Impossible de préparer la page PDF.");
+        context.drawImage(
+          canvas,
+          0,
+          offsetY,
+          canvas.width,
+          sliceHeight,
+          0,
+          0,
+          canvas.width,
+          sliceHeight,
+        );
+        const pageHeight = (sliceHeight * contentWidth) / canvas.width;
+        pdf.addImage(
+          pageCanvas.toDataURL("image/png"),
+          "PNG",
+          10,
+          10,
+          contentWidth,
+          pageHeight,
+        );
+      }
+
       pdf.save(`NoteFrais_${header.reference || "export"}.pdf`);
+      notify.success("Le PDF de la note de frais a été généré.");
     } catch (err) {
       console.error("Erreur export PDF:", err);
       notify.error("Erreur lors de la génération du PDF.");
@@ -541,23 +578,33 @@ export const NoteDeFraisForm: React.FC<Props> = ({
         >
           <div
             style={{
-              display: "flex",
-              justifyContent: "space-between",
+              display: "grid",
+              gridTemplateColumns: "1fr auto 1fr",
               alignItems: "center",
               marginBottom: "20px",
             }}
           >
             <img
-              src="/logos/ExicimaaLogo"
-              alt="Logo"
-              style={{ height: "60px", objectFit: "contain" }}
+              src="/logos/ExicimaaLogo.png"
+              alt="Logo EXCIMAA"
+              style={{ height: "60px", maxWidth: "90px", objectFit: "contain" }}
             />
-            <div style={{ textAlign: "right" }}>
+            <div style={{ textAlign: "center" }}>
               <h2 style={{ margin: 0, color: "#1e3a5f" }}>NOTE DE FRAIS</h2>
               <p style={{ margin: 0, fontSize: "12px", color: "#555" }}>
                 Réf: {header.reference || "N/A"}
               </p>
             </div>
+            <img
+              src="/logos/ExicimaaLogo.png"
+              alt="Logo EXCIMAA"
+              style={{
+                height: "60px",
+                maxWidth: "90px",
+                objectFit: "contain",
+                justifySelf: "end",
+              }}
+            />
           </div>
 
           <div
@@ -772,8 +819,8 @@ export const NoteDeFraisForm: React.FC<Props> = ({
             </div>
             <div>
               <em>
-                Fait à {header.collaborateur_address || "..."}, le{" "}
-                {new Date().toLocaleDateString()}
+                Fait à Douala, le{" "}
+                {new Date().toLocaleDateString("fr-FR")}
               </em>
             </div>
           </div>

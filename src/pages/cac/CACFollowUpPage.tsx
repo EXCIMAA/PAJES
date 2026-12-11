@@ -4,6 +4,7 @@ import { dbApi } from "../../lib/apiClient";
 import { useAuth } from "../../contexts/AuthContext";
 import { useCountry } from "../../contexts/CountryContext";
 import MissionTypeSelector from "./MissionTypeSelector";
+import { notify } from "../../contexts/NotificationContext";
 import {
   Plus,
   X,
@@ -275,6 +276,7 @@ export default function CACFollowUpPage() {
   }
 
   async function handleSave() {
+    if (saving) return;
     setSaving(true);
     setError(null);
 
@@ -307,6 +309,7 @@ export default function CACFollowUpPage() {
       }
 
       setDirty(false);
+      notify.success("Suivi CAC enregistré avec succès.");
     } catch (err) {
       console.error("❌ Erreur lors de la sauvegarde :", err);
       setError("Erreur lors de la sauvegarde. Veuillez réessayer.");
@@ -483,7 +486,7 @@ export default function CACFollowUpPage() {
         ))}
       </div>
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           onClick={() => setShowCharts(!showCharts)}
           className="flex items-center gap-2 text-sm font-medium text-slate-300 hover:text-white transition-colors"
@@ -494,9 +497,11 @@ export default function CACFollowUpPage() {
         {/* ✅ WRAPPED: Enregistrer */}
         <ProtectedAction module="suivi_cac" action="edit">
           <button
+            type="button"
             onClick={handleSave}
             disabled={saving || !dirty}
-            className="flex items-center gap-2 px-4 py-2 bg-[#1e3a5f] text-white rounded-xl text-sm font-medium hover:bg-[#2a4f7f] disabled:opacity-50 transition-all"
+            aria-busy={saving}
+            className="flex w-auto min-w-[136px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#1e3a5f] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#2a4f7f] disabled:opacity-50"
           >
             {saving ? (
               <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />

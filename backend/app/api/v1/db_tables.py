@@ -17,8 +17,10 @@ from sqlalchemy.orm import Session
 from app.core import utcnow
 from app.database import get_db
 from app.models.auth import Profile
+from app.permissions.dossier import dossier_document_module
 from app.permissions.enforcer import (
     PermissionService,
+    can_access_record,
     get_current_profile,
 )
 
@@ -28,7 +30,7 @@ router = APIRouter(prefix="/db/tables", tags=["db-tables"])
 READ_MODULE_MAP: dict[str, str] = {
     "cabinet_resources": "ressources_internes",
     "caisse": "caisse",
-    "dossier_collaborateur": "collaborateurs",
+    "dossier_collaborateur": "collaborateur_documents",
     "weekly_missions": "missions",
     "findings": "findings",
     "leave_requests": "conges",
@@ -77,11 +79,35 @@ READ_MODULE_MAP: dict[str, str] = {
 }
 
 WRITE_ACTION_MODULE_MAP: dict[str, str] = dict(READ_MODULE_MAP)
+REQUIRED_RECEIPT_COUNTERPARTY = "NGATCHA PATRICK"
 
 
 def _check_permission(profile: Profile, db: Session, module: str, action: str) -> None:
     perms = PermissionService(db)
     if not perms.has(profile.role, module, action):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission insuffisante",
+        )
+
+
+def _check_dossier_access(
+    profile: Profile,
+    db: Session,
+    action: str,
+    item_key: str | None,
+    collaborator_id: str | None,
+) -> None:
+    module = dossier_document_module(item_key)
+    permissions = PermissionService(db)
+    if not can_access_record(
+        profile.role,
+        module,
+        action,
+        record_owner_id=str(collaborator_id) if collaborator_id else None,
+        current_user_id=str(profile.id),
+        perms=permissions,
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Permission insuffisante",
@@ -111,6 +137,41 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     return record
 
 
+def _apply_caisse_receipt_rule(table_name: str, values: dict[str, Any]) -> None:
+    if table_name == "caisse" and values.get("type") == "APPROVISIONNEMENT":
+        values["recu_de"] = REQUIRED_RECEIPT_COUNTERPARTY
+
+
+def _guard_caisse_update(
+    table_name: str,
+    table: Any,
+    row_id: str,
+    body: dict[str, Any],
+    db: Session,
+) -> None:
+    if table_name != "caisse":
+        return
+
+    row = db.execute(
+        select(table.c.type, table.c.recu_de).where(table.c.id == row_id)
+    ).first()
+    if not row:
+        return
+
+    existing = row._mapping
+    requested_type = body.get("type", existing["type"])
+    if requested_type != existing["type"] or (
+        "recu_de" in body and body["recu_de"] != existing["recu_de"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Le type et le tiers des pièces de caisse existantes "
+                "ne peuvent pas être modifiés."
+            ),
+        )
+
+
 @router.get("/{table_name}")
 def list_table_rows(
     table_name: str,
@@ -121,17 +182,40 @@ def list_table_rows(
     order_by: Annotated[str | None, Query()] = None,
     order_asc: Annotated[bool, Query()] = True,
 ):
-    module = READ_MODULE_MAP.get(table_name, table_name)
-    _check_permission(profile, db, module, "view")
-
     bind = db.get_bind()
     table = _table_for(table_name, bind)
+    if table_name != "dossier_collaborateur":
+        module = READ_MODULE_MAP.get(table_name, table_name)
+        _check_permission(profile, db, module, "view")
+
     stmt = select(table)
     if order_by and order_by in table.c:
         col = table.c[order_by]
         stmt = stmt.order_by(col.asc() if order_asc else col.desc())
     stmt = stmt.offset(offset).limit(limit)
     rows = db.execute(stmt).all()
+    if table_name == "dossier_collaborateur":
+        permissions = PermissionService(db)
+        if not any(
+            permissions.has(profile.role, module, "view")
+            for module in ("collaborateur_documents", "collaborateur_hr")
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permission insuffisante",
+            )
+        rows = [
+            row
+            for row in rows
+            if can_access_record(
+                profile.role,
+                dossier_document_module(row._mapping.get("item_key")),
+                "view",
+                record_owner_id=str(row._mapping.get("collaborateur_id") or ""),
+                current_user_id=str(profile.id),
+                perms=permissions,
+            )
+        ]
     return [_row_to_dict(r) for r in rows]
 
 
@@ -142,11 +226,12 @@ def get_table_row(
     profile: Annotated[Profile, Depends(get_current_profile)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    module = READ_MODULE_MAP.get(table_name, table_name)
-    _check_permission(profile, db, module, "view")
-
     bind = db.get_bind()
     table = _table_for(table_name, bind)
+    if table_name != "dossier_collaborateur":
+        module = READ_MODULE_MAP.get(table_name, table_name)
+        _check_permission(profile, db, module, "view")
+
     id_col = table.c.get("id")
     if id_col is None:
         raise HTTPException(
@@ -157,6 +242,14 @@ def get_table_row(
     row = db.execute(stmt).first()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Row not found")
+    if table_name == "dossier_collaborateur":
+        _check_dossier_access(
+            profile,
+            db,
+            "view",
+            row._mapping.get("item_key"),
+            row._mapping.get("collaborateur_id"),
+        )
     return _row_to_dict(row)
 
 
@@ -167,9 +260,6 @@ def upsert_table_row(
     profile: Annotated[Profile, Depends(get_current_profile)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
-    _check_permission(profile, db, module, "create")
-
     bind = db.get_bind()
     table = _table_for(table_name, bind)
 
@@ -182,8 +272,52 @@ def upsert_table_row(
             detail=f"Table '{table_name}' has no 'id' column.",
         )
 
+    if table_name != "dossier_collaborateur":
+        module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
+        _check_permission(profile, db, module, "create")
+
     id_value = body.get("id") or str(__import__("uuid").uuid4())
+    if table_name == "caisse" and db.execute(
+        select(id_col).where(id_col == id_value)
+    ).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Une pièce de caisse existante ne peut pas être remplacée par upsert.",
+        )
+
+    _apply_caisse_receipt_rule(table_name, values)
     values["id"] = id_value
+    if table_name == "dossier_collaborateur":
+        existing = db.execute(select(table).where(id_col == id_value)).first()
+        if existing:
+            old = existing._mapping
+            if str(old.get("collaborateur_id")) != str(values.get("collaborateur_id")):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Permission insuffisante",
+                )
+            _check_dossier_access(
+                profile,
+                db,
+                "edit",
+                old.get("item_key"),
+                old.get("collaborateur_id"),
+            )
+            _check_dossier_access(
+                profile,
+                db,
+                "edit",
+                values.get("item_key"),
+                values.get("collaborateur_id"),
+            )
+        else:
+            _check_dossier_access(
+                profile,
+                db,
+                "create",
+                values.get("item_key"),
+                values.get("collaborateur_id"),
+            )
 
     try:
         result = db.execute(
@@ -217,13 +351,22 @@ def create_table_row(
     profile: Annotated[Profile, Depends(get_current_profile)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
-    _check_permission(profile, db, module, "create")
-
     bind = db.get_bind()
     table = _table_for(table_name, bind)
 
     values = {k: v for k, v in body.items() if k in table.c}
+    if table_name != "dossier_collaborateur":
+        module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
+        _check_permission(profile, db, module, "create")
+    else:
+        _check_dossier_access(
+            profile,
+            db,
+            "create",
+            values.get("item_key"),
+            values.get("collaborateur_id"),
+        )
+    _apply_caisse_receipt_rule(table_name, values)
     if "id" in table.c and "id" not in values:
         import uuid
 
@@ -254,9 +397,6 @@ def update_table_row(
     profile: Annotated[Profile, Depends(get_current_profile)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
-    _check_permission(profile, db, module, "edit")
-
     bind = db.get_bind()
     table = _table_for(table_name, bind)
     id_col = table.c.get("id")
@@ -267,6 +407,37 @@ def update_table_row(
         )
 
     values = {k: v for k, v in body.items() if k in table.c and k != "id"}
+    if table_name != "dossier_collaborateur":
+        module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
+        _check_permission(profile, db, module, "edit")
+    else:
+        existing = db.execute(select(table).where(id_col == row_id)).first()
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Row not found")
+        old = existing._mapping
+        if "collaborateur_id" in values and str(values["collaborateur_id"]) != str(
+            old.get("collaborateur_id")
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permission insuffisante",
+            )
+        _check_dossier_access(
+            profile,
+            db,
+            "edit",
+            old.get("item_key"),
+            old.get("collaborateur_id"),
+        )
+        if values.get("item_key", old.get("item_key")) != old.get("item_key"):
+            _check_dossier_access(
+                profile,
+                db,
+                "edit",
+                values.get("item_key"),
+                old.get("collaborateur_id"),
+            )
+    _guard_caisse_update(table_name, table, row_id, body, db)
     if "updated_at" in table.c:
         values["updated_at"] = utcnow()
 
@@ -294,9 +465,6 @@ def delete_table_row(
     profile: Annotated[Profile, Depends(get_current_profile)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
-    _check_permission(profile, db, module, "delete")
-
     bind = db.get_bind()
     table = _table_for(table_name, bind)
     id_col = table.c.get("id")
@@ -305,6 +473,50 @@ def delete_table_row(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Table '{table_name}' has no 'id' column.",
         )
+
+    if table_name != "dossier_collaborateur":
+        module = WRITE_ACTION_MODULE_MAP.get(table_name, table_name)
+        _check_permission(profile, db, module, "delete")
+    else:
+        existing = db.execute(select(table).where(id_col == row_id)).first()
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Row not found")
+        row = existing._mapping
+        _check_dossier_access(
+            profile,
+            db,
+            "delete",
+            row.get("item_key"),
+            row.get("collaborateur_id"),
+        )
+
+    if table_name == "fixed_assets":
+        status_col = table.c.get("status")
+        if status_col is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Fixed assets do not support archival.",
+            )
+        existing = db.execute(
+            select(status_col).where(id_col == row_id)
+        ).first()
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Row not found")
+        current_status = str(existing[0] or "Draft")
+        if not current_status.startswith("Archived_") and current_status != "Archived":
+            values = {"status": f"Archived_{current_status}"}
+            if "updated_at" in table.c:
+                values["updated_at"] = utcnow()
+            try:
+                db.execute(update(table).where(id_col == row_id).values(**values))
+                db.commit()
+            except SQLAlchemyError as exc:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Could not archive fixed asset.",
+                ) from exc
+        return None
 
     try:
         result = db.execute(delete(table).where(id_col == row_id))

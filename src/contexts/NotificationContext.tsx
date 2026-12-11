@@ -85,6 +85,11 @@ const dismissListeners = new Set<DismissListener>();
 const clearListeners = new Set<ClearListener>();
 
 let confirmHandler: ((options: ConfirmOptions) => Promise<boolean>) | null = null;
+let successNotificationCount = 0;
+
+export function getSuccessNotificationCount() {
+  return successNotificationCount;
+}
 
 function generateToastId(): string {
   return `toast-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -95,6 +100,7 @@ function generateToastId(): string {
  */
 export const notify = {
   success(message: string, options?: ToastOptions): string {
+    successNotificationCount += 1;
     const id = options?.id || generateToastId();
     const item: ToastItem = {
       id,

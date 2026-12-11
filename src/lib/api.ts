@@ -1,3 +1,9 @@
+import {
+  getSuccessNotificationCount,
+  notify,
+} from "../contexts/NotificationContext";
+import { t as translate } from "./i18n";
+
 export const API_UNAUTHORIZED_EVENT = "pajes:api-unauthorized";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000/api/v1";
@@ -309,7 +315,63 @@ async function request<T>(
     );
   }
 
+  if (
+    ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
+    !/(^|\/)(auth|ai|notifications)(\/|$)/.test(normalizedPath)
+  ) {
+    const successCount = getSuccessNotificationCount();
+    window.setTimeout(() => {
+      if (getSuccessNotificationCount() === successCount) {
+        notify.success(translate("common.operationSucceeded"));
+      }
+    }, 100);
+  }
+
   return responseBody as T;
+}
+
+async function streamPost(
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<Response> {
+  const url = requestUrl(path);
+  const normalizedPath = endpointPath(url);
+  await bootstrapCsrfToken();
+
+  const headers = new Headers({ "Content-Type": "application/json" });
+  headers.set(CSRF_HEADER_NAME, csrfToken!);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw networkError("POST", url, error);
+  }
+
+  const returnedCsrfToken = response.headers.get(CSRF_HEADER_NAME);
+  if (returnedCsrfToken) csrfToken = returnedCsrfToken;
+  if (!response.ok) {
+    const responseBody = await readResponseBody(response);
+    const detail = responseDetail(responseBody);
+    if (response.status === 401 && shouldNotifyUnauthorized(normalizedPath)) {
+      window.dispatchEvent(new CustomEvent(API_UNAUTHORIZED_EVENT));
+    }
+    throw new ApiError(
+      errorMessage(response.status, detail),
+      response.status,
+      detail,
+    );
+  }
+
+  return response;
 }
 
 export const api = {
@@ -327,5 +389,8 @@ export const api = {
   },
   delete<T>(path: string, options?: Omit<ApiRequestOptions, "body">) {
     return request<T>("DELETE", path, options);
+  },
+  postStream(path: string, body: unknown, signal: AbortSignal) {
+    return streamPost(path, body, signal);
   },
 };
