@@ -42,6 +42,7 @@ export function DashboardPage() {
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -74,7 +75,7 @@ export function DashboardPage() {
     return () => {
       active = false;
     };
-  }, [isDemo, t]);
+  }, [isDemo, retryCount, t]);
 
   const handleQuickAction = (actionId: string) => {
     switch (actionId) {
@@ -184,9 +185,18 @@ export function DashboardPage() {
       {error && (
         <div
           role="alert"
-          className="card border border-error-500/30 p-4 mb-6 text-sm text-error-700 dark:text-error-300"
+          className="card mb-6 flex items-center justify-between gap-4 border border-error-500/30 p-4 text-sm text-error-700 dark:text-error-300"
         >
-          {t("common.error")}: {error}
+          <span>
+            {t("common.error")}: {error}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 font-semibold underline underline-offset-2"
+            onClick={() => setRetryCount((count) => count + 1)}
+          >
+            {t("app.retry")}
+          </button>
         </div>
       )}
 

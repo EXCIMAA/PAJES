@@ -970,6 +970,81 @@ class BusinessIntelligenceService:
             "sources": data["sources"],
         }
 
+    def profitability_summary(
+        self,
+        start_date: date | None,
+        end_date: date | None,
+        allowed_modules: set[str],
+    ) -> dict[str, Any]:
+        unavailable = {"available": False, "value": None, "reason": "Insufficient permission."}
+        revenue = (
+            self._sum(
+                "invoices",
+                ("total_ttc", "total_general", "total_ht"),
+                start_date=start_date,
+                end_date=end_date,
+                date_columns=("date_emission", "created_at"),
+                status_filter=("paid",),
+            )[0]
+            if "factures" in allowed_modules
+            else unavailable
+        )
+        expenses = (
+            self._sum(
+                "expenses",
+                ("total_ttc", "net_a_payer", "total_ht", "amount", "montant"),
+                start_date=start_date,
+                end_date=end_date,
+                date_columns=("created_at", "date"),
+                status_filter=EXPENSE_STATUSES,
+            )[0]
+            if "notes_frais" in allowed_modules
+            else unavailable
+        )
+        comparable = (
+            revenue["available"]
+            and expenses["available"]
+            and revenue["value"] is not None
+            and expenses["value"] is not None
+            and revenue.get("currency")
+            and revenue.get("currency") == expenses.get("currency")
+        )
+        gross_profit = (
+            {
+                "available": True,
+                "value": revenue["value"] - expenses["value"],
+                "currency": revenue["currency"],
+                "source": "paid invoices minus eligible expense reports",
+            }
+            if comparable
+            else {
+                "available": False,
+                "value": None,
+                "reason": (
+                    "Profit cannot be compared safely unless both sources have "
+                    "the same verified currency."
+                ),
+            }
+        )
+        if "factures" not in allowed_modules or "notes_frais" not in allowed_modules:
+            gross_profit = {
+                "available": False,
+                "value": None,
+                "reason": "Both invoice and expense view permissions are required.",
+            }
+        return {
+            "metrics": {
+                "revenue": revenue,
+                "expenses": expenses,
+                "gross_profit": gross_profit,
+                "net_profit": {
+                    "available": False,
+                    "value": None,
+                    "reason": "Net profit requires a verified accounting expense model.",
+                },
+            }
+        }
+
     def clients(self, start_date: date | None, end_date: date | None) -> dict[str, Any]:
         client_table = self._table("clients")
         invoice_table = self._table("invoices")

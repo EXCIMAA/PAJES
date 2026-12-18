@@ -103,6 +103,7 @@ const ReportsPage = lazyWithError(() => import("./pages/reports/ReportsPage"));
 const BusinessIntelligencePage = lazyWithError(
   () => import("./pages/business-intelligence/BusinessIntelligencePage"),
 );
+const AICenterPage = lazyWithError(() => import("./pages/ai-center/AICenterPage"));
 const NotificationsPage = lazyWithError(() =>
   import("./pages/notifications/NotificationsPage").then((m) => ({
     default: m.NotificationsPage,
@@ -237,6 +238,7 @@ function App() {
               path="/business-intelligence"
               element={<BusinessIntelligencePage />}
             />
+            <Route path="/ai-center" element={<AICenterPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/manuel" element={<Manuel />} />
             <Route path="/note-de-frais" element={<NoteDeFrais />} />

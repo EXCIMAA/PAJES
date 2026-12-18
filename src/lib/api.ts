@@ -55,6 +55,7 @@ export class ApiTimeoutError extends ApiNetworkError {
 
 type ApiRequestOptions = Omit<RequestInit, "body" | "method"> & {
   body?: unknown;
+  timeoutMs?: number;
 };
 
 function normalizeApiBase(value: string): URL {
@@ -189,13 +190,14 @@ async function performRequest(
   url: URL,
   init: RequestInit,
   sourceSignal?: AbortSignal | null,
+  timeoutMs: number = API_REQUEST_TIMEOUT_MS,
 ): Promise<{ response: Response; body: unknown }> {
   const controller = new AbortController();
   let timedOut = false;
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, API_REQUEST_TIMEOUT_MS);
+  }, timeoutMs);
   const forwardAbort = () => controller.abort(sourceSignal?.reason);
   if (sourceSignal?.aborted) forwardAbort();
   else sourceSignal?.addEventListener("abort", forwardAbort, { once: true });
@@ -252,8 +254,9 @@ async function request<T>(
 ): Promise<T> {
   const url = requestUrl(path);
   const normalizedPath = endpointPath(url);
-  const headers = new Headers(options.headers);
-  const body = options.body;
+  const { timeoutMs, body, headers: optionHeaders, signal, ...fetchOptions } =
+    options;
+  const headers = new Headers(optionHeaders);
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
 
   if (body !== undefined && !isFormData && typeof body !== "string") {
@@ -271,7 +274,7 @@ async function request<T>(
     method,
     url,
     {
-      ...options,
+      ...fetchOptions,
       method,
       headers,
       credentials: "include",
@@ -282,7 +285,8 @@ async function request<T>(
             ? body
             : JSON.stringify(body),
     },
-    options.signal,
+    signal,
+    timeoutMs,
   );
 
   const returnedCsrfToken = response.headers.get(CSRF_HEADER_NAME);

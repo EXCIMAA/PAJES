@@ -8,12 +8,25 @@ behaviour. Runs on the same SQLite in-memory fixture as the auth tests.
 from __future__ import annotations
 
 import uuid
+from unittest.mock import Mock
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
+from sqlalchemy import Column, MetaData, String, Table
 from sqlalchemy.orm import Session
 
+from app.ai.providers import (
+    AnthropicAdapter,
+    GeminiAdapter,
+    GenerationResult,
+    OllamaAdapter,
+    OpenAIAdapter,
+    ProviderError,
+)
+from app.ai.registry import ProviderRegistryService, decrypt_secret
 from app.core import utcnow
+from app.core.config import settings
 from app.core.security import hash_password
 from app.models.auth import Profile, UserCredential
 
@@ -46,6 +59,7 @@ def _login(client: TestClient, email: str) -> bool:
 
 AI_ENDPOINTS = [
     ("GET", "/api/v1/ai/dashboard"),
+    ("POST", "/api/v1/ai/bootstrap"),
     ("GET", "/api/v1/ai/providers"),
     ("GET", "/api/v1/ai/models"),
     ("GET", "/api/v1/ai/agents"),
@@ -85,6 +99,180 @@ class TestSuperAdminOnly:
 
 
 class TestProviderRegistry:
+    def test_environment_bootstrap_is_idempotent_and_encrypts_keys(
+        self, test_db: Session, _users, monkeypatch
+    ):
+        admin = _users("env-admin@test.com", "super_admin")
+        monkeypatch.setattr(settings, "ai_openai_api_key", "test-openai-key")
+        monkeypatch.setattr(settings, "ai_gemini_api_key", None)
+        monkeypatch.setattr(settings, "ai_anthropic_api_key", None)
+
+        registry = ProviderRegistryService(test_db)
+        created = registry.bootstrap_from_environment(created_by=admin.id)
+        providers = registry.list_providers()
+
+        assert created == ["ChatGPT (OpenAI)", "Ollama"]
+        openai = next(provider for provider in providers if provider.provider_type == "openai")
+        assert openai.is_active is True
+        assert openai.is_default is True
+        assert openai.api_key_encrypted != "test-openai-key"
+        assert decrypt_secret(openai.api_key_encrypted) == "test-openai-key"
+        assert registry.bootstrap_from_environment(created_by=admin.id) == []
+
+    def test_provider_model_discovery_returns_usable_model_ids(self, monkeypatch):
+        response = Mock(status_code=200)
+        response.raise_for_status.return_value = None
+        requests_seen = []
+
+        def fake_get(url, *args, **kwargs):
+            requests_seen.append((url, kwargs))
+            if "generativelanguage" in url:
+                payload = {
+                    "models": [
+                        {
+                            "name": "models/gemini-2.5-flash-preview-tts",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-2.5-flash-image",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-2.5-pro",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-3.5-flash-lite",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                        {
+                            "name": "models/gemini-3.5-transcribe",
+                            "supportedGenerationMethods": ["generateContent"],
+                        },
+                    ]
+                }
+            elif "anthropic" in url:
+                payload = {"data": [{"id": "claude-sonnet-4-5"}]}
+            else:
+                payload = {
+                    "data": [
+                        {"id": "gpt-4.1-mini"},
+                        {"id": "text-embedding-3-small"},
+                    ]
+                }
+            response.json.return_value = payload
+            return response
+
+        monkeypatch.setattr("app.ai.providers.requests.get", fake_get)
+
+        gemini = GeminiAdapter().test_connectivity(base_url=None, api_key="test-key")
+        anthropic = AnthropicAdapter().test_connectivity(
+            base_url=None, api_key="test-key"
+        )
+        openai = OpenAIAdapter().test_connectivity(
+            base_url=None, api_key="test-key"
+        )
+
+        assert gemini.models[0] == "gemini-3.5-flash-lite"
+        assert "gemini-2.5-flash-preview-tts" not in gemini.models
+        assert "gemini-2.5-flash-image" not in gemini.models
+        assert "gemini-3.5-transcribe" not in gemini.models
+        assert requests_seen[0][1]["headers"] == {"x-goog-api-key": "test-key"}
+        assert "params" not in requests_seen[0][1]
+        assert anthropic.models == ["claude-sonnet-4-5"]
+        assert openai.models == ["gpt-4.1-mini"]
+
+    def test_gemini_generation_uses_key_header_and_reports_retired_models(
+        self, monkeypatch
+    ):
+        success_response = Mock(status_code=200)
+        success_response.raise_for_status.return_value = None
+        success_response.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "OK"}]}}],
+        }
+        post = Mock(return_value=success_response)
+        monkeypatch.setattr("app.ai.providers.requests.post", post)
+
+        result = GeminiAdapter().generate(
+            base_url=None,
+            api_key="test-key",
+            model_key="gemini-3.5-flash-lite",
+            prompt="Reply OK",
+            system_prompt=None,
+        )
+
+        assert result.text == "OK"
+        assert post.call_args.kwargs["headers"] == {"x-goog-api-key": "test-key"}
+        assert "key=" not in post.call_args.args[0]
+        assert post.call_args.kwargs["json"]["contents"] == [
+            {"role": "user", "parts": [{"text": "Reply OK"}]}
+        ]
+
+        GeminiAdapter().generate(
+            base_url=None,
+            api_key="test-key",
+            model_key="gemini-3.5-flash-lite",
+            prompt="And now?",
+            system_prompt="Stay brief.",
+            history=[
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": "Hi"},
+            ],
+        )
+        assert post.call_args.kwargs["json"]["contents"] == [
+            {"role": "user", "parts": [{"text": "Hello"}]},
+            {"role": "model", "parts": [{"text": "Hi"}]},
+            {"role": "user", "parts": [{"text": "And now?"}]},
+        ]
+
+        retired_response = Mock(status_code=404)
+        retired_error = requests.HTTPError(response=retired_response)
+        retired_response.raise_for_status.side_effect = retired_error
+        monkeypatch.setattr(
+            "app.ai.providers.requests.post", Mock(return_value=retired_response)
+        )
+        with pytest.raises(ProviderError, match="model is unavailable"):
+            GeminiAdapter().generate(
+                base_url=None,
+                api_key="test-key",
+                model_key="gemini-2.5-flash",
+                prompt="Reply OK",
+                system_prompt=None,
+            )
+
+    def test_ollama_adapter_uses_optional_cloud_api_key(self, monkeypatch):
+        post_response = Mock(status_code=200)
+        post_response.raise_for_status.return_value = None
+        post_response.json.return_value = {"response": "ready"}
+        get_response = Mock(status_code=200)
+        get_response.raise_for_status.return_value = None
+        get_response.json.return_value = {"models": [{"name": "llama3.2"}]}
+        post = Mock(return_value=post_response)
+        get = Mock(return_value=get_response)
+        monkeypatch.setattr("app.ai.providers.requests.post", post)
+        monkeypatch.setattr("app.ai.providers.requests.get", get)
+
+        result = OllamaAdapter().generate(
+            base_url="https://ollama.example",
+            api_key="test-ollama-key",
+            model_key="llama3.2",
+            prompt="hello",
+            system_prompt=None,
+        )
+        connectivity = OllamaAdapter().test_connectivity(
+            base_url="https://ollama.example",
+            api_key="test-ollama-key",
+        )
+
+        assert result.text == "ready"
+        assert connectivity.models == ["llama3.2"]
+        assert post.call_args.kwargs["headers"]["Authorization"] == (
+            "Bearer test-ollama-key"
+        )
+        assert get.call_args.kwargs["headers"]["Authorization"] == (
+            "Bearer test-ollama-key"
+        )
+
     def test_create_provider_invalid_type_rejected(
         self, client: TestClient, test_db: Session, _users
     ):
@@ -135,3 +323,72 @@ class TestAgents:
         codes = {a["code"] for a in agents}
         assert {"general", "accounting", "audit", "client"} <= codes
         assert len(agents) >= 18
+
+
+class TestChatDataContext:
+    def test_chat_adds_permission_checked_read_only_context(
+        self, client: TestClient, test_db: Session, _users, monkeypatch
+    ):
+        admin = _users("data-admin@test.com", "super_admin")
+        assert _login(client, "data-admin@test.com")
+        metadata = MetaData()
+        clients = Table(
+            "clients",
+            metadata,
+            Column("id", String, primary_key=True),
+            Column("client_code", String),
+            Column("name", String),
+            Column("status", String),
+            Column("email", String),
+            Column("tax_number", String),
+        )
+        metadata.create_all(test_db.get_bind())
+        test_db.execute(
+            clients.insert(),
+            {
+                "id": "client-1",
+                "client_code": "ACME-001",
+                "name": "Acme Test Company",
+                "status": "active",
+                "email": "private@example.test",
+                "tax_number": "PRIVATE-TAX-001",
+            },
+        )
+        test_db.commit()
+        provider = ProviderRegistryService(test_db).create_provider(
+            name="test-chat",
+            display_name="Test Chat",
+            provider_type="openai",
+            base_url=None,
+            api_key=None,
+            created_by=admin.id,
+        )
+        provider.is_active = True
+        test_db.commit()
+        captured = {}
+
+        def fake_generate(self, **kwargs):
+            captured.update(kwargs)
+            return GenerationResult(
+                text="Acme Test Company is active.",
+                model_key="test-model",
+                provider="openai",
+            )
+
+        monkeypatch.setattr(ProviderRegistryService, "generate", fake_generate)
+
+        response = client.post(
+            "/api/v1/ai/chat",
+            json={
+                "agent_code": "general",
+                "prompt": "Tell me about client ACME-001",
+                "provider_id": provider.id,
+                "model_key": "test-model",
+            },
+        )
+
+        assert response.status_code == 200
+        assert "Acme Test Company" in captured["prompt"]
+        assert "PRIVATE-TAX-001" not in captured["prompt"]
+        assert "private@example.test" not in captured["prompt"]
+        assert "read-only" in captured["system_prompt"]

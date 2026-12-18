@@ -136,6 +136,7 @@ export const NAV_ITEMS = [
       { id: 'team', label: 'Équipe', icon: 'Users', path: '/team' },
       { id: 'reports', label: 'Rapports', icon: 'BarChart3', path: '/reports' },
       { id: 'business-intelligence', label: 'Business Intelligence', icon: 'BarChart3', path: '/business-intelligence' },
+      { id: 'ai-center', label: 'AI Center', icon: 'BrainCircuit', path: '/ai-center' },
       { id: 'notifications', label: 'Notifications', icon: 'Bell', path: '/notifications' },
     ],
   },

@@ -20,6 +20,80 @@ logger = logging.getLogger("pajes.ai")
 REQUEST_TIMEOUT = settings.ai_request_timeout_seconds
 
 
+def conversation_turns(
+    history: list[dict] | None,
+    prompt: str,
+) -> list[dict[str, str]]:
+    """Build a user/assistant transcript that every provider can send."""
+    turns: list[dict[str, str]] = []
+    for item in history or []:
+        role = item.get("role")
+        content = str(item.get("content") or "").strip()
+        if role not in ("user", "assistant") or not content:
+            continue
+        if turns and turns[-1]["role"] == role:
+            turns[-1]["content"] = f"{turns[-1]['content']}\n\n{content}"
+        else:
+            turns.append({"role": role, "content": content})
+    if turns and turns[-1]["role"] == "user":
+        turns[-1]["content"] = f"{turns[-1]['content']}\n\n{prompt}"
+    else:
+        turns.append({"role": "user", "content": prompt})
+    while turns and turns[0]["role"] != "user":
+        turns.pop(0)
+    return turns
+
+
+def message_text(content: object) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict):
+                text = part.get("text") or part.get("content") or ""
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts).strip()
+    return ""
+
+
+def provider_http_error(provider_name: str, exc: requests.HTTPError) -> str:
+    response = exc.response
+    status_code = response.status_code if response is not None else None
+    detail = ""
+    if response is not None:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict):
+            error = payload.get("error")
+            if isinstance(error, dict):
+                detail = str(error.get("message") or "")[:300]
+            elif isinstance(error, str):
+                detail = error[:300]
+            elif isinstance(payload.get("message"), str):
+                detail = payload["message"][:300]
+    if status_code == 404:
+        return (
+            f"{provider_name} model is unavailable. Refresh the provider models "
+            "and select a currently available model."
+        )
+    if status_code in (401, 403):
+        return f"{provider_name} rejected the API key or access."
+    if status_code == 429:
+        return f"{provider_name} request limit reached. Try again later."
+    if status_code == 400:
+        message = f"{provider_name} rejected the request. Check the selected model."
+        return f"{message} {detail}".strip()
+    if detail:
+        return f"{provider_name} request failed: {detail}"
+    return f"{provider_name} request failed. Try again later."
+
+
 @dataclass
 class GenerationResult:
     text: str
@@ -45,34 +119,47 @@ class OllamaAdapter:
     provider_type = "ollama"
 
     def generate(self, *, base_url: str, api_key: str | None, model_key: str,
-                 prompt: str, system_prompt: str | None) -> GenerationResult:
+                 prompt: str, system_prompt: str | None,
+                 history: list[dict] | None = None) -> GenerationResult:
+        messages: list[dict[str, str]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.extend(conversation_turns(history, prompt))
         try:
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             response = requests.post(
-                f"{(base_url or settings.ai_ollama_base_url).rstrip('/')}/api/generate",
-                json={
-                    "model": model_key,
-                    "prompt": prompt,
-                    "system": system_prompt,
-                    "stream": False,
-                },
+                f"{(base_url or settings.ai_ollama_base_url).rstrip('/')}/api/chat",
+                json={"model": model_key, "messages": messages, "stream": False},
+                headers=headers,
                 timeout=REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             data = response.json()
+            text = message_text(data.get("message", {}).get("content")) or message_text(
+                data.get("response")
+            )
+            if not text:
+                raise ProviderError("Ollama returned an empty reply")
             return GenerationResult(
-                text=data.get("response", ""),
+                text=text,
                 model_key=model_key,
                 provider=self.provider_type,
             )
+        except ProviderError:
+            raise
+        except requests.HTTPError as exc:
+            logger.warning("Ollama generation failed: HTTP error")
+            raise ProviderError(provider_http_error("Ollama", exc)) from exc
         except requests.RequestException as exc:
             logger.warning("Ollama generation failed: %s", type(exc).__name__)
-            raise ProviderError("Ollama request failed") from exc
+            raise ProviderError("Could not reach Ollama. Check that it is running.") from exc
 
     def test_connectivity(self, *, base_url: str | None,
                           api_key: str | None) -> ConnectivityResult:
         url = f"{(base_url or settings.ai_ollama_base_url).rstrip('/')}/api/tags"
         try:
-            response = requests.get(url, timeout=10)
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            response = requests.get(url, headers=headers, timeout=10)
             response.raise_for_status()
             models = [m.get("name", "") for m in response.json().get("models", [])]
             return ConnectivityResult(ok=True, detail="connected", models=models)
@@ -84,29 +171,41 @@ class GeminiAdapter:
     provider_type = "gemini"
 
     def generate(self, *, base_url: str | None, api_key: str | None, model_key: str,
-                 prompt: str, system_prompt: str | None) -> GenerationResult:
+                 prompt: str, system_prompt: str | None,
+                 history: list[dict] | None = None) -> GenerationResult:
         if not api_key:
             raise ProviderError("Gemini API key not configured")
         url = (
             f"{(base_url or 'https://generativelanguage.googleapis.com').rstrip('/')}"
             f"/v1beta/models/{model_key}:generateContent"
         )
-        contents: list[dict] = [{"parts": [{"text": prompt}]}]
+        contents = [
+            {
+                "role": "model" if turn["role"] == "assistant" else "user",
+                "parts": [{"text": turn["content"]}],
+            }
+            for turn in conversation_turns(history, prompt)
+        ]
         body: dict = {"contents": contents}
         if system_prompt:
             body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
         try:
             response = requests.post(
-                url, json=body, params={"key": api_key}, timeout=REQUEST_TIMEOUT
+                url,
+                json=body,
+                headers={"x-goog-api-key": api_key},
+                timeout=REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             data = response.json()
-            text_out = (
+            parts = (
                 data.get("candidates", [{}])[0]
                 .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
+                .get("parts", [])
             )
+            text_out = message_text(parts)
+            if not text_out:
+                raise ProviderError("Gemini returned an empty reply")
             usage = data.get("usageMetadata", {})
             return GenerationResult(
                 text=text_out,
@@ -115,9 +214,15 @@ class GeminiAdapter:
                 prompt_tokens=usage.get("promptTokenCount"),
                 completion_tokens=usage.get("candidatesTokenCount"),
             )
+        except ProviderError:
+            raise
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            logger.warning("Gemini generation failed: HTTP %s", status_code)
+            raise ProviderError(provider_http_error("Gemini", exc)) from exc
         except requests.RequestException as exc:
             logger.warning("Gemini generation failed: %s", type(exc).__name__)
-            raise ProviderError("Gemini request failed") from exc
+            raise ProviderError("Could not reach Gemini. Check the network and retry.") from exc
 
     def test_connectivity(self, *, base_url: str | None,
                           api_key: str | None) -> ConnectivityResult:
@@ -128,9 +233,36 @@ class GeminiAdapter:
             f"/v1beta/models"
         )
         try:
-            response = requests.get(url, params={"key": api_key}, timeout=10)
+            response = requests.get(
+                url, headers={"x-goog-api-key": api_key}, timeout=10
+            )
             response.raise_for_status()
-            models = [m.get("name", "") for m in response.json().get("models", [])]
+            models = []
+            specialized_model_markers = (
+                "-tts",
+                "-image",
+                "-audio",
+                "-live",
+                "computer-use",
+                "transcribe",
+                "lyria",
+                "veo",
+            )
+            for model in response.json().get("models", []):
+                name = model.get("name", "").removeprefix("models/")
+                methods = model.get("supportedGenerationMethods", [])
+                if (
+                    (not methods or "generateContent" in methods)
+                    and not any(marker in name.lower() for marker in specialized_model_markers)
+                ):
+                    models.append(name)
+
+            preferred_models = {
+                "gemini-3.5-flash-lite": 0,
+                "gemini-3.5-flash": 1,
+                "gemini-3.6-flash": 2,
+            }
+            models.sort(key=lambda name: (preferred_models.get(name, 3), name))
             return ConnectivityResult(ok=True, detail="connected", models=models)
         except requests.RequestException:
             return ConnectivityResult(ok=False, detail="unreachable or invalid key")
@@ -140,14 +272,15 @@ class OpenAIAdapter:
     provider_type = "openai"
 
     def generate(self, *, base_url: str | None, api_key: str | None, model_key: str,
-                 prompt: str, system_prompt: str | None) -> GenerationResult:
+                 prompt: str, system_prompt: str | None,
+                 history: list[dict] | None = None) -> GenerationResult:
         if not api_key:
             raise ProviderError("OpenAI API key not configured")
         url = f"{(base_url or 'https://api.openai.com/v1').rstrip('/')}/chat/completions"
-        messages = []
+        messages: list[dict[str, str]] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
+        messages.extend(conversation_turns(history, prompt))
         try:
             response = requests.post(
                 url,
@@ -158,16 +291,26 @@ class OpenAIAdapter:
             response.raise_for_status()
             data = response.json()
             usage = data.get("usage", {})
+            text = message_text(
+                data.get("choices", [{}])[0].get("message", {}).get("content")
+            )
+            if not text:
+                raise ProviderError("OpenAI returned an empty reply")
             return GenerationResult(
-                text=data.get("choices", [{}])[0].get("message", {}).get("content", ""),
+                text=text,
                 model_key=model_key,
                 provider=self.provider_type,
                 prompt_tokens=usage.get("prompt_tokens"),
                 completion_tokens=usage.get("completion_tokens"),
             )
+        except ProviderError:
+            raise
+        except requests.HTTPError as exc:
+            logger.warning("OpenAI generation failed: HTTP error")
+            raise ProviderError(provider_http_error("OpenAI", exc)) from exc
         except requests.RequestException as exc:
             logger.warning("OpenAI generation failed: %s", type(exc).__name__)
-            raise ProviderError("OpenAI request failed") from exc
+            raise ProviderError("Could not reach OpenAI. Check the network and retry.") from exc
 
     def test_connectivity(self, *, base_url: str | None,
                           api_key: str | None) -> ConnectivityResult:
@@ -180,7 +323,11 @@ class OpenAIAdapter:
                 timeout=10,
             )
             response.raise_for_status()
-            models = [m.get("id", "") for m in response.json().get("data", [])]
+            models = [
+                model.get("id", "")
+                for model in response.json().get("data", [])
+                if model.get("id", "").startswith(("gpt-", "o1", "o3", "o4", "chatgpt-"))
+            ]
             return ConnectivityResult(ok=True, detail="connected", models=models)
         except requests.RequestException:
             return ConnectivityResult(ok=False, detail="unreachable or invalid key")
@@ -190,14 +337,15 @@ class AnthropicAdapter:
     provider_type = "anthropic"
 
     def generate(self, *, base_url: str | None, api_key: str | None, model_key: str,
-                 prompt: str, system_prompt: str | None) -> GenerationResult:
+                 prompt: str, system_prompt: str | None,
+                 history: list[dict] | None = None) -> GenerationResult:
         if not api_key:
             raise ProviderError("Anthropic API key not configured")
         url = f"{(base_url or 'https://api.anthropic.com').rstrip('/')}/v1/messages"
         body: dict = {
             "model": model_key,
             "max_tokens": 4096,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": conversation_turns(history, prompt),
         }
         if system_prompt:
             body["system"] = system_prompt
@@ -210,9 +358,9 @@ class AnthropicAdapter:
             )
             response.raise_for_status()
             data = response.json()
-            text_out = "".join(
-                block.get("text", "") for block in data.get("content", [])
-            )
+            text_out = message_text(data.get("content", []))
+            if not text_out:
+                raise ProviderError("Anthropic returned an empty reply")
             usage = data.get("usage", {})
             return GenerationResult(
                 text=text_out,
@@ -221,30 +369,33 @@ class AnthropicAdapter:
                 prompt_tokens=usage.get("input_tokens"),
                 completion_tokens=usage.get("output_tokens"),
             )
+        except ProviderError:
+            raise
+        except requests.HTTPError as exc:
+            logger.warning("Anthropic generation failed: HTTP error")
+            raise ProviderError(provider_http_error("Anthropic", exc)) from exc
         except requests.RequestException as exc:
             logger.warning("Anthropic generation failed: %s", type(exc).__name__)
-            raise ProviderError("Anthropic request failed") from exc
+            raise ProviderError(
+                "Could not reach Anthropic. Check the network and retry."
+            ) from exc
 
     def test_connectivity(self, *, base_url: str | None,
                           api_key: str | None) -> ConnectivityResult:
         if not api_key:
             return ConnectivityResult(ok=False, detail="API key not configured")
         try:
-            response = requests.post(
-                f"{(base_url or 'https://api.anthropic.com').rstrip('/')}/v1/messages",
-                json={
-                    "model": "claude-3-haiku-20240307",
-                    "max_tokens": 1,
-                    "messages": [{"role": "user", "content": "ping"}],
-                },
+            response = requests.get(
+                f"{(base_url or 'https://api.anthropic.com').rstrip('/')}/v1/models",
+                params={"limit": 1000},
                 headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
                 timeout=10,
             )
-            # 400 with an invalid-model error still proves the key authenticates;
-            # anything in the 401/403 family means the key is wrong.
             if response.status_code in (401, 403):
                 return ConnectivityResult(ok=False, detail="invalid API key")
-            return ConnectivityResult(ok=True, detail="connected")
+            response.raise_for_status()
+            models = [model.get("id", "") for model in response.json().get("data", [])]
+            return ConnectivityResult(ok=True, detail="connected", models=models)
         except requests.RequestException:
             return ConnectivityResult(ok=False, detail="unreachable")
 

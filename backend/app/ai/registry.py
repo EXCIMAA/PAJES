@@ -9,7 +9,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-from datetime import datetime
 
 from sqlalchemy.orm import Session
 
@@ -71,6 +70,58 @@ class ProviderRegistryService:
             .filter(AIProvider.is_default.is_(True), AIProvider.is_active.is_(True))
             .first()
         )
+
+    def bootstrap_from_environment(self, *, created_by: str) -> list[str]:
+        configured = [
+            ("openai", "ChatGPT (OpenAI)", settings.ai_openai_api_key, None),
+            ("gemini", "Google Gemini", settings.ai_gemini_api_key, None),
+            ("anthropic", "Anthropic Claude", settings.ai_anthropic_api_key, None),
+            (
+                "ollama",
+                "Ollama",
+                settings.ai_ollama_api_key,
+                settings.ai_ollama_base_url or "http://localhost:11434",
+            ),
+        ]
+        has_default = self.get_default_provider() is not None
+        created: list[str] = []
+        updated = False
+
+        for provider_type, display_name, api_key, base_url in configured:
+            if provider_type != "ollama" and not api_key:
+                continue
+            exists = (
+                self._db.query(AIProvider)
+                .filter(AIProvider.provider_type == provider_type)
+                .first()
+            )
+            if exists:
+                if api_key and not exists.api_key_encrypted:
+                    exists.api_key_encrypted = encrypt_secret(api_key)
+                    updated = True
+                if provider_type == "ollama" and not exists.base_url:
+                    exists.base_url = base_url
+                    updated = True
+                continue
+
+            provider = AIProvider(
+                name=f"env-{provider_type}",
+                display_name=display_name,
+                provider_type=provider_type,
+                base_url=base_url,
+                api_key_encrypted=encrypt_secret(api_key) if api_key else None,
+                is_active=True,
+                is_default=not has_default,
+                created_by=created_by,
+            )
+            self._db.add(provider)
+            if provider.is_default:
+                has_default = True
+            created.append(display_name)
+
+        if created or updated:
+            self._db.commit()
+        return created
 
     # ── Mutations ──────────────────────────────────────────────────────────
     def create_provider(
@@ -168,10 +219,14 @@ class ProviderRegistryService:
         return result
 
     def generate(self, *, provider: AIProvider, model_key: str, prompt: str,
-                 system_prompt: str | None = None) -> GenerationResultLike:
+                 system_prompt: str | None = None,
+                 history: list[dict] | None = None) -> GenerationResultLike:
         api_key: str | None = None
         if provider.api_key_encrypted:
-            api_key = decrypt_secret(provider.api_key_encrypted)
+            try:
+                api_key = decrypt_secret(provider.api_key_encrypted)
+            except Exception as exc:
+                raise ProviderError("Stored API key could not be decrypted") from exc
         adapter = get_adapter(provider.provider_type)
         return adapter.generate(
             base_url=provider.base_url,
@@ -179,6 +234,7 @@ class ProviderRegistryService:
             model_key=model_key,
             prompt=prompt,
             system_prompt=system_prompt,
+            history=history,
         )
 
 
@@ -194,41 +250,59 @@ class AgentCatalogService:
 
     AGENTS: list[dict] = [
         {"code": "general", "name": "General AI Assistant", "required_module": None,
-         "description": "General PAJES assistance and explanations."},
+         "description": "General PAJES assistance and explanations.",
+         "system_prompt": "You are the PAJES general assistant. Answer the user's questions directly, continue the conversation, and reply in the user's language."},
         {"code": "accounting", "name": "Accounting AI", "required_module": None,
-         "description": "Accounting records, journals, trial balance and SYSCOHADA workflows."},
+         "description": "Accounting records, journals, trial balance and SYSCOHADA workflows.",
+         "system_prompt": "You are the PAJES accounting assistant. Help with journals, trial balances and SYSCOHADA workflows. Continue the conversation and reply in the user's language."},
         {"code": "audit", "name": "Audit AI", "required_module": "missions",
-         "description": "Audit planning, anomalies, sampling and observations."},
+         "description": "Audit planning, anomalies, sampling and observations.",
+         "system_prompt": "You are the PAJES audit assistant. Help with planning, anomalies, sampling and observations. Continue the conversation and reply in the user's language."},
         {"code": "tax", "name": "Tax AI", "required_module": None,
-         "description": "Tax documentation and compliance analysis drafts."},
+         "description": "Tax documentation and compliance analysis drafts.",
+         "system_prompt": "You are the PAJES tax assistant. Help with tax documentation and compliance drafts. Continue the conversation and reply in the user's language."},
         {"code": "financial", "name": "Financial AI", "required_module": None,
-         "description": "Financial statements, ratios and cash-flow analysis."},
+         "description": "Financial statements, ratios and cash-flow analysis.",
+         "system_prompt": "You are the PAJES financial assistant. Help with statements, ratios and cash flow. Continue the conversation and reply in the user's language."},
         {"code": "document", "name": "Document AI", "required_module": None,
-         "description": "Document extraction, classification and summarization."},
+         "description": "Document extraction, classification and summarization.",
+         "system_prompt": "You are the PAJES document assistant. Help classify, extract and summarize documents. Continue the conversation and reply in the user's language."},
         {"code": "automation", "name": "Automation AI", "required_module": None,
-         "description": "Workflow proposals and approved automations."},
+         "description": "Workflow proposals and approved automations.",
+         "system_prompt": "You are the PAJES automation assistant. Propose practical workflows. Continue the conversation and reply in the user's language."},
         {"code": "reporting", "name": "Reporting AI", "required_module": None,
-         "description": "Professional reports and management summaries."},
+         "description": "Professional reports and management summaries.",
+         "system_prompt": "You are the PAJES reporting assistant. Draft clear professional reports. Continue the conversation and reply in the user's language."},
         {"code": "hr", "name": "HR AI", "required_module": "collaborateurs",
-         "description": "HR information, leave and staffing summaries."},
+         "description": "HR information, leave and staffing summaries.",
+         "system_prompt": "You are the PAJES HR assistant. Help with staffing, leave and collaborator questions. Continue the conversation and reply in the user's language."},
         {"code": "procurement", "name": "Procurement AI", "required_module": "fournisseurs",
-         "description": "Purchase requests and supplier analysis."},
+         "description": "Purchase requests and supplier analysis.",
+         "system_prompt": "You are the PAJES procurement assistant. Help with purchases and suppliers. Continue the conversation and reply in the user's language."},
         {"code": "inventory", "name": "Inventory AI", "required_module": "stock",
-         "description": "Stock movements, shortages and inventory reporting."},
+         "description": "Stock movements, shortages and inventory reporting.",
+         "system_prompt": "You are the PAJES inventory assistant. Help with stock movements and shortages. Continue the conversation and reply in the user's language."},
         {"code": "client", "name": "Client AI", "required_module": "clients",
-         "description": "Client profiles, activity and documentation."},
+         "description": "Client profiles, activity and documentation.",
+         "system_prompt": "You are the PAJES client assistant. Help with client profiles and documentation. Continue the conversation and reply in the user's language."},
         {"code": "mission", "name": "Mission AI", "required_module": "missions",
-         "description": "Mission progress, deliverables and planning."},
+         "description": "Mission progress, deliverables and planning.",
+         "system_prompt": "You are the PAJES mission assistant. Help with progress, deliverables and planning. Continue the conversation and reply in the user's language."},
         {"code": "invoice", "name": "Invoice AI", "required_module": "factures",
-         "description": "Invoice analysis and duplicate detection."},
+         "description": "Invoice analysis and duplicate detection.",
+         "system_prompt": "You are the PAJES invoice assistant. Help analyze invoices and spot duplicates. Continue the conversation and reply in the user's language."},
         {"code": "fixed_assets", "name": "Fixed Assets AI", "required_module": "immobilisations",
-         "description": "Fixed assets and depreciation reporting."},
+         "description": "Fixed assets and depreciation reporting.",
+         "system_prompt": "You are the PAJES fixed-assets assistant. Help with assets and depreciation. Continue the conversation and reply in the user's language."},
         {"code": "cash", "name": "Cash Management AI", "required_module": "caisse",
-         "description": "Cash movements and anomaly detection."},
+         "description": "Cash movements and anomaly detection.",
+         "system_prompt": "You are the PAJES cash assistant. Help with cash movements and anomalies. Continue the conversation and reply in the user's language."},
         {"code": "expense", "name": "Expense AI", "required_module": "notes_frais",
-         "description": "Expense analysis and duplicate detection."},
+         "description": "Expense analysis and duplicate detection.",
+         "system_prompt": "You are the PAJES expense assistant. Help analyze expense reports. Continue the conversation and reply in the user's language."},
         {"code": "analytics", "name": "Analytics AI", "required_module": None,
-         "description": "Power BI dashboard interpretation and KPI insights."},
+         "description": "Power BI dashboard interpretation and KPI insights.",
+         "system_prompt": "You are the PAJES analytics assistant. Explain dashboards and KPIs. Continue the conversation and reply in the user's language."},
     ]
 
     def __init__(self, db: Session) -> None:
@@ -237,21 +311,28 @@ class AgentCatalogService:
     def seed(self) -> int:
         """Idempotently insert any missing agents. Returns number added."""
         added = 0
-        existing = {a.code for a in self._db.query(AIAgent).all()}
+        existing = {a.code: a for a in self._db.query(AIAgent).all()}
+        changed = False
         for spec in self.AGENTS:
-            if spec["code"] in existing:
-                continue
-            self._db.add(
-                AIAgent(
-                    code=spec["code"],
-                    name=spec["name"],
-                    description=spec["description"],
-                    required_module=spec["required_module"],
-                    capabilities=[],
+            current = existing.get(spec["code"])
+            if current is None:
+                self._db.add(
+                    AIAgent(
+                        code=spec["code"],
+                        name=spec["name"],
+                        description=spec["description"],
+                        system_prompt=spec["system_prompt"],
+                        required_module=spec["required_module"],
+                        capabilities=[],
+                    )
                 )
-            )
-            added += 1
-        if added:
+                added += 1
+                changed = True
+                continue
+            if not current.system_prompt:
+                current.system_prompt = spec["system_prompt"]
+                changed = True
+        if changed:
             self._db.commit()
         return added
 

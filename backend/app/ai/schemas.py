@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -82,11 +84,17 @@ class AgentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=32_000)
+
+
 class ChatRequest(BaseModel):
     agent_code: str = "general"
     prompt: str = Field(min_length=1, max_length=32_000)
     provider_id: str | None = None
     model_key: str | None = None
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
 class ChatResponse(BaseModel):

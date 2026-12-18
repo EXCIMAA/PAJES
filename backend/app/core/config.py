@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import AliasChoices, Field, field_validator, computed_field
+from pydantic import AliasChoices, Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -98,10 +98,36 @@ class Settings(BaseSettings):
     # convenience for local development.
     ai_request_timeout_seconds: int = 120
     ai_max_context_messages: int = 20
-    ai_openai_api_key: str | None = None
-    ai_anthropic_api_key: str | None = None
-    ai_gemini_api_key: str | None = None
-    ai_ollama_base_url: str = "http://localhost:11434"
+    ai_openai_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "AI_OPENAI_API_KEY",
+            "OPENAI_API_KEY",
+            "AI_CHATGPT_API_KEY",
+            "CHATGPT_API_KEY",
+        ),
+    )
+    ai_anthropic_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "AI_ANTHROPIC_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "AI_CLAUDE_API_KEY",
+            "CLAUDE_API_KEY",
+        ),
+    )
+    ai_gemini_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AI_GEMINI_API_KEY", "GEMINI_API_KEY"),
+    )
+    ai_ollama_base_url: str = Field(
+        default="http://localhost:11434",
+        validation_alias=AliasChoices("AI_OLLAMA_BASE_URL", "OLLAMA_BASE_URL"),
+    )
+    ai_ollama_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AI_OLLAMA_API_KEY", "OLLAMA_API_KEY"),
+    )
 
     # ── Power BI Embedded ──────────────────────────────────────────────────
     powerbi_tenant_id: str | None = None

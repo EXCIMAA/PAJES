@@ -25,6 +25,7 @@ import {
   FolderOpen, // ✅ ajout pour Ressources internes
   Scale,
   X,
+  BrainCircuit,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { NAV_ITEMS } from "../../lib/constants";
@@ -64,6 +65,7 @@ const iconMap: Record<string, React.FC<{ className?: string }>> = {
   Receipt,
   ClipboardList,
   FolderOpen, // ✅ ajout dans le map
+  BrainCircuit, // ✅ ajout dans le map
 };
 
 interface SidebarProps {
@@ -82,12 +84,13 @@ export function Sidebar({
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { can } = usePermission();
+  const { can, role } = usePermission();
   const hasBIVisibility = BI_MODULES.some((module) => can(module, "view"));
 
   const visibleNavItems = NAV_ITEMS.map((section) => ({
     ...section,
     items: section.items.filter((item) => {
+      if (item.id === "ai-center") return role === "super_admin";
       const module = NAV_ITEM_MODULE[item.id];
       if (!module) return true;
       return can(module, "view");
@@ -125,6 +128,7 @@ export function Sidebar({
     team: t("navigation.team"),
     reports: t("navigation.reports"),
     "business-intelligence": t("navigation.businessIntelligence"),
+    "ai-center": t("navigation.aiCenter"),
     notifications: t("navigation.notifications"),
   };
 
