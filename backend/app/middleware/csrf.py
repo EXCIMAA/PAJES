@@ -1,3 +1,4 @@
+
 """CSRF protection middleware.
 
 Uses the double-submit cookie pattern: on GET requests a CSRF token cookie
@@ -29,6 +30,7 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         if request.method == "GET":
             response: Response = await call_next(request)
             token = request.cookies.get(settings.csrf_cookie_name)
+
             if not token:
                 token = secrets.token_hex(32)
                 response.set_cookie(
@@ -36,9 +38,12 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                     value=token,
                     httponly=False,  # Must be readable by JS
                     secure=settings.secure_auth_cookies,
-                    samesite="lax",
+                    samesite=(
+                        "none" if settings.secure_auth_cookies else "lax"
+                    ),
                     path="/",
                 )
+
             response.headers[settings.csrf_header_name] = token
             return response
 

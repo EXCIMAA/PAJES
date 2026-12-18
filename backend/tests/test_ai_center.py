@@ -106,7 +106,7 @@ class TestProviderRegistry:
         })
         assert response.status_code == 201
         body = response.json()
-        assert body["api_key_encrypted"] is None or "api_key_encrypted" not in body
+        assert body.get("api_key_encrypted") is None
         assert "super-secret-key-123" not in response.text
 
     def test_provider_health_lifecycle(

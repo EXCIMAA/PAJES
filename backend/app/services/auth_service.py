@@ -88,42 +88,88 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+
 def require_auth_storage(db: Session) -> None:
-    """Fail before auth queries if the additive schema has not been approved/applied."""
+    """Verify the actual identity and additive authentication schema."""
     try:
         inspector = inspect(db.get_bind())
-        schema = "public" if inspector.dialect.name == "postgresql" else None
-        tables = set(inspector.get_table_names(schema=schema))
-        views = set(inspector.get_view_names(schema=schema))
-        if "users" not in tables and "users" not in views:
+        is_postgresql = inspector.dialect.name == "postgresql"
+
+        # PostgreSQL identities live in auth.users.
+        # SQLite/test databases use the auth_users compatibility table.
+        identity_schema = "auth" if is_postgresql else None
+        identity_relation = "users" if is_postgresql else "auth_users"
+
+        identity_tables = set(
+            inspector.get_table_names(schema=identity_schema)
+        )
+        identity_views = set(
+            inspector.get_view_names(schema=identity_schema)
+        )
+
+        if (
+            identity_relation not in identity_tables
+            and identity_relation not in identity_views
+        ):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=AUTH_STORAGE_UNAVAILABLE,
             )
+
+        identity_columns = {
+            column["name"]
+            for column in inspector.get_columns(
+                identity_relation,
+                schema=identity_schema,
+            )
+        }
+
+        if not {"id", "email"}.issubset(identity_columns):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=AUTH_STORAGE_UNAVAILABLE,
+            )
+
+        # Business and authentication support tables live in public.
+        schema = "public" if is_postgresql else None
+
+        tables = set(inspector.get_table_names(schema=schema))
+
         for relation, required_columns in AUTH_STORAGE_COLUMNS.items():
             if relation not in tables:
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail=AUTH_STORAGE_UNAVAILABLE,
                 )
+
             actual_columns = {
                 column["name"]
-                for column in inspector.get_columns(relation, schema=schema)
+                for column in inspector.get_columns(
+                    relation,
+                    schema=schema,
+                )
             }
+
             if not required_columns.issubset(actual_columns):
                 raise HTTPException(
                     status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                     detail=AUTH_STORAGE_UNAVAILABLE,
                 )
+
     except HTTPException:
         logger.warning("Authentication storage is not ready")
         raise
+
     except SQLAlchemyError as error:
-        logger.warning("Authentication storage inspection failed (%s)", type(error).__name__)
+        logger.warning(
+            "Authentication storage inspection failed (%s)",
+            type(error).__name__,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=AUTH_STORAGE_UNAVAILABLE,
         ) from error
+
 
 
 def require_email_delivery() -> None:
@@ -142,7 +188,9 @@ def _set_session_cookie(response: Response, token: str) -> None:
         value=token,
         httponly=True,
         secure=settings.secure_auth_cookies,
-        samesite="lax",
+        samesite=(
+            "none" if settings.secure_auth_cookies else "lax"
+        ),
         max_age=settings.auth_session_ttl_minutes * 60,
         path="/",
     )
@@ -154,7 +202,9 @@ def _clear_session_cookie(response: Response) -> None:
         path="/",
         secure=settings.secure_auth_cookies,
         httponly=True,
-        samesite="lax",
+        samesite=(
+            "none" if settings.secure_auth_cookies else "lax"
+        ),
     )
 
 
