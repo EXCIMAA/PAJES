@@ -73,6 +73,31 @@ uses HTTP-only session cookies and CSRF; the production deployment must use
 HTTPS, a strong server-side secret, restricted CORS origins, and private
 persistent document storage.
 
+## Vercel same-origin API proxy
+
+For the production frontend on `https://pajes-seven.vercel.app`, configure this
+Vercel Project environment variable (Production, and Preview if previews need
+the API):
+
+```text
+VITE_API_BASE_URL=https://pajes-seven.vercel.app/api/v1
+```
+
+Redeploy/rebuild the Vercel project after changing it. `vercel.json` rewrites
+`/api/v1/*` to `https://pajes-api.onrender.com/api/v1/*` before the SPA
+fallback, so browser requests stay same-origin while the backend remains
+separate.
+
+Cookies set by a rewrite should be scoped to the browser-visible Vercel origin
+only when the backend response is forwarded by Vercel and does not contain a
+backend-domain `Domain` attribute. Confirm this in browser Developer Tools:
+CSRF and session cookies must appear for `pajes-seven.vercel.app`. Do not set
+`Domain=pajes-api.onrender.com` on cookies intended for the proxied frontend.
+If Vercel rewrites do not forward `Set-Cookie` or custom response headers,
+use a Vercel Serverless Function proxy or another proxy that explicitly
+supports and tests header/cookie forwarding; do not disable CSRF or weaken
+cookies.
+
 ## Verification commands
 
 ```powershell
