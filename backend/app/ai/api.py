@@ -321,24 +321,35 @@ def chat(body: ChatRequest, profile: AICenterDep, db: DbDep):
         db.add(conversation)
         db.flush()
 
-    db.add_all(
-        [
-            AIMessage(
-                conversation_id=conversation.id,
-                role="user",
-                content=body.prompt,
+    try:
+        db.add_all(
+            [
+                AIMessage(
+                    conversation_id=conversation.id,
+                    role="user",
+                    content=body.prompt,
+                ),
+                AIMessage(
+                    conversation_id=conversation.id,
+                    role="assistant",
+                    content=result.text,
+                    provider=provider.provider_type,
+                    model_key=model_key,
+                ),
+            ]
+        )
+        conversation.updated_at = utcnow()
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Failed to persist AI conversation")
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "AI conversation history is unavailable. "
+                "The deployed database must run migration 0006."
             ),
-            AIMessage(
-                conversation_id=conversation.id,
-                role="assistant",
-                content=result.text,
-                provider=provider.provider_type,
-                model_key=model_key,
-            ),
-        ]
-    )
-    conversation.updated_at = utcnow()
-    db.commit()
+        ) from exc
     return ChatResponse(
         text=result.text,
         provider=provider.provider_type,

@@ -129,7 +129,11 @@ function errorMessage(status: number, detail: unknown): string {
     500: "Une erreur interne est survenue. Veuillez réessayer.",
     503: "Le service d'authentification est temporairement indisponible.",
   };
-  if ([429, 500, 503].includes(status)) return statusMessages[status];
+  if (status === 503) {
+    if (typeof detail === "string" && detail.trim()) return detail;
+    return statusMessages[503];
+  }
+  if ([429, 500].includes(status)) return statusMessages[status];
 
   if (typeof detail === "string" && detail.trim()) return detail;
 

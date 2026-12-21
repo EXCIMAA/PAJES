@@ -46,10 +46,7 @@ class UnhandledErrorCorsMiddleware(BaseHTTPMiddleware):
         try:
             return await call_next(request)
         except Exception as error:
-            logger.error(
-                "Unhandled API request error (%s)",
-                type(error).__name__,
-            )
+            logger.exception("Unhandled API request error (%s)", type(error).__name__)
             response = JSONResponse(
                 status_code=500,
                 content={"detail": "Internal server error"},
