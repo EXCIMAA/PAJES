@@ -127,8 +127,12 @@ export function GlobalSearch() {
           const q = debouncedQuery.toLowerCase();
           (engagements || []).forEach((e: any) => {
             if (
-              String(e.code || "").toLowerCase().includes(q) ||
-              String(e.subject || "").toLowerCase().includes(q)
+              String(e.code || "")
+                .toLowerCase()
+                .includes(q) ||
+              String(e.subject || "")
+                .toLowerCase()
+                .includes(q)
             ) {
               allResults.push({
                 id: e.id,
@@ -279,7 +283,7 @@ export function GlobalSearch() {
             if (results.length > 0) setIsOpen(true);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Rechercher dans le système... (Ctrl+K)"
+          placeholder="Rechercher dans le système..."
           className="w-full pl-9 pr-10 py-1.5 text-sm bg-slate-800/50 border border-slate-700/50 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-primary-500 focus:border-transparent transition-all"
         />
         {query && (
