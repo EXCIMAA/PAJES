@@ -94,6 +94,7 @@ class ChatRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=32_000)
     provider_id: str | None = None
     model_key: str | None = None
+    conversation_id: str | None = None
     history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
@@ -103,3 +104,25 @@ class ChatResponse(BaseModel):
     model_key: str
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    conversation_id: str
+
+
+class ConversationMessageResponse(BaseModel):
+    id: str
+    role: Literal["user", "assistant"]
+    content: str
+    provider: str | None = None
+    model_key: str | None = None
+    created_at: datetime
+
+
+class ConversationResponse(BaseModel):
+    id: str
+    title: str
+    agent_code: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationDetailResponse(ConversationResponse):
+    messages: list[ConversationMessageResponse]

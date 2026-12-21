@@ -16,6 +16,7 @@ import { ApiError } from "../../lib/api";
 import {
   aiCenterApi,
   type AIAgent,
+  type AIConversation,
   type AIModel,
   type AIProvider,
 } from "../../api/aiCenter";
@@ -41,8 +42,8 @@ function getErrorMessage(error: unknown, notFoundMessage: string): string {
 
 export default function AICenterPage() {
   const { t } = useTranslation();
-  const { role } = usePermission();
-  const isSuperAdmin = role === "super_admin";
+  const { can } = usePermission();
+  const canViewAICenter = can("ai_center", "view");
   const [data, setData] = useState<AICenterData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -54,6 +55,9 @@ export default function AICenterPage() {
   const [checkingProvider, setCheckingProvider] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversations, setConversations] = useState<AIConversation[]>([]);
+  const [conversationId, setConversationId] = useState("");
+  const [loadingConversation, setLoadingConversation] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState("");
 
@@ -87,8 +91,40 @@ export default function AICenterPage() {
   }, [t]);
 
   useEffect(() => {
-    if (isSuperAdmin) void loadData();
-  }, [isSuperAdmin, loadData]);
+    if (canViewAICenter) {
+      void loadData();
+      void aiCenterApi.getConversations()
+        .then(setConversations)
+        .catch(() => setConversations([]));
+    }
+  }, [canViewAICenter, loadData]);
+
+  const openConversation = async (id: string) => {
+    if (!id) {
+      setConversationId("");
+      setMessages([]);
+      return;
+    }
+    setLoadingConversation(true);
+    setChatError("");
+    try {
+      const conversation = await aiCenterApi.getConversation(id);
+      setConversationId(conversation.id);
+      setMessages(
+        conversation.messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          provider: message.provider ?? undefined,
+          model: message.model_key ?? undefined,
+        })),
+      );
+    } catch (loadFailure) {
+      setChatError(getErrorMessage(loadFailure, t("aiCenter.backendNotFound")));
+    } finally {
+      setLoadingConversation(false);
+    }
+  };
 
   useEffect(() => {
     const provider = data?.providers.find(
@@ -175,7 +211,10 @@ export default function AICenterPage() {
         selectedProviderId,
         selectedModel.trim(),
         history,
+        conversationId || undefined,
       );
+      setConversationId(response.conversation_id);
+      void aiCenterApi.getConversations().then(setConversations).catch(() => {});
       setMessages((current) => [
         ...current,
         {
@@ -193,7 +232,7 @@ export default function AICenterPage() {
     }
   };
 
-  if (!isSuperAdmin) {
+  if (!canViewAICenter) {
     return (
       <div className="page-container">
         <section className="rounded-2xl border border-app bg-app-secondary p-6">
@@ -229,15 +268,41 @@ export default function AICenterPage() {
             {t("aiCenter.subtitle")}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadData()}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl border border-app bg-app-secondary px-4 py-2 text-sm font-medium text-app-primary hover:bg-app-tertiary disabled:opacity-60"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          {t("aiCenter.refresh")}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={conversationId}
+            onChange={(event) => void openConversation(event.target.value)}
+            disabled={loadingConversation}
+            aria-label="Past conversations"
+            className="max-w-64 rounded-xl border border-app bg-app-secondary px-3 py-2 text-sm text-app-primary"
+          >
+            <option value="">New conversation</option>
+            {conversations.map((conversation) => (
+              <option key={conversation.id} value={conversation.id}>
+                {conversation.title}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              setConversationId("");
+              setMessages([]);
+            }}
+            className="rounded-xl border border-app bg-app-secondary px-3 py-2 text-sm font-medium text-app-primary"
+          >
+            New
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="inline-flex items-center gap-2 rounded-xl border border-app bg-app-secondary px-4 py-2 text-sm font-medium text-app-primary hover:bg-app-tertiary disabled:opacity-60"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            {t("aiCenter.refresh")}
+          </button>
+        </div>
       </header>
 
       {error && (

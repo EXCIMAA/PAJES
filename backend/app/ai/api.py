@@ -14,13 +14,15 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.ai.models import AIAgent, AIModel
+from app.ai.models import AIAgent, AIConversation, AIMessage, AIModel
 from app.ai.read_context import AIReadContextService
 from app.ai.registry import AgentCatalogService, ProviderError, ProviderRegistryService
 from app.ai.schemas import (
     AgentResponse,
     ChatRequest,
     ChatResponse,
+    ConversationDetailResponse,
+    ConversationResponse,
     ConnectivityResponse,
     ModelCreate,
     ModelResponse,
@@ -29,6 +31,7 @@ from app.ai.schemas import (
     ProviderUpdate,
 )
 from app.core.config import settings
+from app.core import utcnow
 from app.database import get_db
 from app.models.auth import Profile
 from app.permissions.enforcer import require_permission
@@ -38,6 +41,18 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 DbDep = Annotated[Session, Depends(get_db)]
 AICenterDep = Annotated[Profile, Depends(require_permission("ai_center", "view"))]
+
+
+def _conversation_for_profile(
+    db: Session, conversation_id: str, profile: Profile
+) -> AIConversation:
+    conversation = db.query(AIConversation).filter(
+        AIConversation.id == conversation_id,
+        AIConversation.profile_id == str(profile.id),
+    ).first()
+    if not conversation:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
+    return conversation
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────
@@ -185,6 +200,39 @@ def list_agents(profile: AICenterDep, db: DbDep):
     return catalog.list_agents()
 
 
+@router.get("/conversations", response_model=list[ConversationResponse])
+def list_conversations(profile: AICenterDep, db: DbDep):
+    return (
+        db.query(AIConversation)
+        .filter(AIConversation.profile_id == str(profile.id))
+        .order_by(AIConversation.updated_at.desc())
+        .all()
+    )
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetailResponse)
+def get_conversation(conversation_id: str, profile: AICenterDep, db: DbDep):
+    conversation = _conversation_for_profile(db, conversation_id, profile)
+    return {
+        "id": conversation.id,
+        "title": conversation.title,
+        "agent_code": conversation.agent_code,
+        "created_at": conversation.created_at,
+        "updated_at": conversation.updated_at,
+        "messages": [
+            {
+                "id": message.id,
+                "role": message.role,
+                "content": message.content,
+                "provider": message.provider,
+                "model_key": message.model_key,
+                "created_at": message.created_at,
+            }
+            for message in conversation.messages
+        ],
+    }
+
+
 # ── Chat (minimal Phase 1 generation; memory arrives in Phase 2) ─────────
 @router.post("/chat", response_model=ChatResponse)
 def chat(body: ChatRequest, profile: AICenterDep, db: DbDep):
@@ -260,12 +308,44 @@ def chat(body: ChatRequest, profile: AICenterDep, db: DbDep):
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, detail=str(exc)
         ) from exc
+
+    if body.conversation_id:
+        conversation = _conversation_for_profile(db, body.conversation_id, profile)
+    else:
+        title = body.prompt.strip().replace("\n", " ")
+        conversation = AIConversation(
+            profile_id=str(profile.id),
+            title=(title[:197] + "...") if len(title) > 200 else title,
+            agent_code=body.agent_code,
+        )
+        db.add(conversation)
+        db.flush()
+
+    db.add_all(
+        [
+            AIMessage(
+                conversation_id=conversation.id,
+                role="user",
+                content=body.prompt,
+            ),
+            AIMessage(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=result.text,
+                provider=provider.provider_type,
+                model_key=model_key,
+            ),
+        ]
+    )
+    conversation.updated_at = utcnow()
+    db.commit()
     return ChatResponse(
         text=result.text,
         provider=provider.provider_type,
         model_key=model_key,
         prompt_tokens=result.prompt_tokens,
         completion_tokens=result.completion_tokens,
+        conversation_id=conversation.id,
     )
 
 

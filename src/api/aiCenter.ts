@@ -47,6 +47,28 @@ export interface AIChatResponse {
   model_key: string;
   prompt_tokens: number | null;
   completion_tokens: number | null;
+  conversation_id: string;
+}
+
+export interface AIConversation {
+  id: string;
+  title: string;
+  agent_code: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AIConversationMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  provider?: string | null;
+  model_key?: string | null;
+  created_at: string;
+}
+
+export interface AIConversationDetail extends AIConversation {
+  messages: AIConversationMessage[];
 }
 
 export interface AIConnectivity {
@@ -72,6 +94,7 @@ export const aiCenterApi = {
     provider_id: string,
     model_key: string,
     history: AIChatTurn[] = [],
+    conversation_id?: string,
   ) =>
     api.post<AIChatResponse>(
       "/ai/chat",
@@ -81,7 +104,13 @@ export const aiCenterApi = {
         provider_id,
         model_key,
         history,
+        conversation_id,
       },
       { timeoutMs: 130_000 },
+    ),
+  getConversations: () => api.get<AIConversation[]>("/ai/conversations"),
+  getConversation: (conversationId: string) =>
+    api.get<AIConversationDetail>(
+      `/ai/conversations/${encodeURIComponent(conversationId)}`,
     ),
 };
