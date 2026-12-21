@@ -1,6 +1,6 @@
 """AI Center API.
 
-Every endpoint in this router requires an authenticated super_admin.
+Every endpoint in this router requires the ai_center view permission.
 Chat may include bounded, read-only business data after checking the relevant
 module view permissions.
 """
@@ -31,18 +31,18 @@ from app.ai.schemas import (
 from app.core.config import settings
 from app.database import get_db
 from app.models.auth import Profile
-from app.permissions.enforcer import require_admin
+from app.permissions.enforcer import require_permission
 
 logger = logging.getLogger("pajes.ai")
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 DbDep = Annotated[Session, Depends(get_db)]
-SuperAdminDep = Annotated[Profile, Depends(require_admin)]
+AICenterDep = Annotated[Profile, Depends(require_permission("ai_center", "view"))]
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────
 @router.get("/dashboard")
-def ai_dashboard(profile: SuperAdminDep, db: DbDep) -> dict:
+def ai_dashboard(profile: AICenterDep, db: DbDep) -> dict:
     registry = ProviderRegistryService(db)
     providers = registry.list_providers()
     default_provider = registry.get_default_provider()
@@ -62,7 +62,7 @@ def ai_dashboard(profile: SuperAdminDep, db: DbDep) -> dict:
 
 
 @router.post("/bootstrap")
-def bootstrap_environment_providers(profile: SuperAdminDep, db: DbDep) -> dict:
+def bootstrap_environment_providers(profile: AICenterDep, db: DbDep) -> dict:
     created = ProviderRegistryService(db).bootstrap_from_environment(
         created_by=profile.id,
     )
@@ -71,7 +71,7 @@ def bootstrap_environment_providers(profile: SuperAdminDep, db: DbDep) -> dict:
 
 # ── Providers ─────────────────────────────────────────────────────────────
 @router.get("/providers", response_model=list[ProviderResponse])
-def list_providers(profile: SuperAdminDep, db: DbDep):
+def list_providers(profile: AICenterDep, db: DbDep):
     registry = ProviderRegistryService(db)
     registry.bootstrap_from_environment(created_by=profile.id)
     return registry.list_providers()
@@ -79,7 +79,7 @@ def list_providers(profile: SuperAdminDep, db: DbDep):
 
 @router.post("/providers", response_model=ProviderResponse,
              status_code=status.HTTP_201_CREATED)
-def create_provider(body: ProviderCreate, profile: SuperAdminDep, db: DbDep):
+def create_provider(body: ProviderCreate, profile: AICenterDep, db: DbDep):
     try:
         return ProviderRegistryService(db).create_provider(
             name=body.name,
@@ -95,7 +95,7 @@ def create_provider(body: ProviderCreate, profile: SuperAdminDep, db: DbDep):
 
 @router.patch("/providers/{provider_id}", response_model=ProviderResponse)
 def update_provider(provider_id: str, body: ProviderUpdate,
-                    profile: SuperAdminDep, db: DbDep):
+                    profile: AICenterDep, db: DbDep):
     provider = ProviderRegistryService(db).get_provider(provider_id)
     if not provider:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
@@ -109,7 +109,7 @@ def update_provider(provider_id: str, body: ProviderUpdate,
 
 
 @router.post("/providers/{provider_id}/test", response_model=ConnectivityResponse)
-def test_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
+def test_provider(provider_id: str, profile: AICenterDep, db: DbDep):
     provider = ProviderRegistryService(db).get_provider(provider_id)
     if not provider:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
@@ -117,7 +117,7 @@ def test_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
 
 
 @router.post("/providers/{provider_id}/set-default", response_model=ProviderResponse)
-def set_default_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
+def set_default_provider(provider_id: str, profile: AICenterDep, db: DbDep):
     provider = ProviderRegistryService(db).get_provider(provider_id)
     if not provider:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
@@ -128,7 +128,7 @@ def set_default_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
 
 
 @router.delete("/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
+def delete_provider(provider_id: str, profile: AICenterDep, db: DbDep):
     provider = ProviderRegistryService(db).get_provider(provider_id)
     if not provider:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Provider not found")
@@ -138,7 +138,7 @@ def delete_provider(provider_id: str, profile: SuperAdminDep, db: DbDep):
 # ── Models ────────────────────────────────────────────────────────────────
 @router.get("/models", response_model=list[ModelResponse])
 def list_models(
-    profile: SuperAdminDep,
+    profile: AICenterDep,
     db: DbDep,
     provider_id: str | None = None,
 ):
@@ -148,7 +148,7 @@ def list_models(
 @router.post("/providers/{provider_id}/models", response_model=ModelResponse,
              status_code=status.HTTP_201_CREATED)
 def register_model(provider_id: str, body: ModelCreate,
-                   profile: SuperAdminDep, db: DbDep):
+                   profile: AICenterDep, db: DbDep):
     registry = ProviderRegistryService(db)
     provider = registry.get_provider(provider_id)
     if not provider:
@@ -167,7 +167,7 @@ def register_model(provider_id: str, body: ModelCreate,
 
 
 @router.post("/models/{model_id}/set-default", response_model=ModelResponse)
-def set_default_model(model_id: str, profile: SuperAdminDep, db: DbDep):
+def set_default_model(model_id: str, profile: AICenterDep, db: DbDep):
     model = db.get(AIModel, model_id)
     if not model:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Model not found")
@@ -179,7 +179,7 @@ def set_default_model(model_id: str, profile: SuperAdminDep, db: DbDep):
 
 # ── Agents ────────────────────────────────────────────────────────────────
 @router.get("/agents", response_model=list[AgentResponse])
-def list_agents(profile: SuperAdminDep, db: DbDep):
+def list_agents(profile: AICenterDep, db: DbDep):
     catalog = AgentCatalogService(db)
     catalog.seed()
     return catalog.list_agents()
@@ -187,7 +187,7 @@ def list_agents(profile: SuperAdminDep, db: DbDep):
 
 # ── Chat (minimal Phase 1 generation; memory arrives in Phase 2) ─────────
 @router.post("/chat", response_model=ChatResponse)
-def chat(body: ChatRequest, profile: SuperAdminDep, db: DbDep):
+def chat(body: ChatRequest, profile: AICenterDep, db: DbDep):
     registry = ProviderRegistryService(db)
     if body.provider_id:
         provider = registry.get_provider(body.provider_id)
@@ -271,5 +271,5 @@ def chat(body: ChatRequest, profile: SuperAdminDep, db: DbDep):
 
 # ── Health ────────────────────────────────────────────────────────────────
 @router.get("/health")
-def ai_health(profile: SuperAdminDep) -> dict:
+def ai_health(profile: AICenterDep) -> dict:
     return {"status": "ok", "phase": 1, "memory": "planned", "tools": "planned"}

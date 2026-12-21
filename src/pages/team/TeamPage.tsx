@@ -54,7 +54,13 @@ export function TeamPage() {
     (data || []).forEach((row: any) => {
       if (row.role === SUPER_ADMIN_ROLE) return;
       if (row.permissions && typeof row.permissions === "object") {
-        map[row.role] = row.permissions as RolePermissions;
+        const defaults = getPermissionsForRole(row.role);
+        map[row.role] = Object.fromEntries(
+          MODULES.map((module) => [
+            module,
+            (row.permissions as RolePermissions)[module] ?? defaults[module],
+          ]),
+        ) as RolePermissions;
       }
     });
     return map;

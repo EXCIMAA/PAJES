@@ -35,6 +35,7 @@ class ActionId(str, Enum):
 
 
 class ModuleId(str, Enum):
+    AI_CENTER = "ai_center"
     CLIENTS = "clients"
     MISSIONS = "missions"
     REVIEW_NOTES = "review_notes"
@@ -543,7 +544,9 @@ def get_default_permissions_for_role(role: str) -> dict[str, ModulePermissions]:
     if role == SUPER_ADMIN_ROLE:
         return _full_all()
     perms = PERMISSION_MATRIX.get(role)
-    return {m: dict(perms[m]) for m in ALL_MODULES} if perms else _none_all()
+    if not perms:
+        return _none_all()
+    return {m: dict(perms[m] if m in perms else NONE) for m in ALL_MODULES}
 
 
 def has_permission(
@@ -581,5 +584,9 @@ def build_effective_matrix(
                 continue
             perms = row.get("permissions")
             if isinstance(perms, dict):
-                result[str(role)] = perms  # type: ignore[assignment]
+                defaults = result[str(role)]
+                result[str(role)] = {
+                    module: dict(perms[module]) if module in perms else dict(default)
+                    for module, default in defaults.items()
+                }
     return result

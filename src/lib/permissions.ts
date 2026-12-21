@@ -19,6 +19,7 @@ export type PermissionMatrix = Record<string, RolePermissions>;
 // MODULES (16 + 8 collaborator sub-modules)
 // ============================================================
 export const MODULES = [
+  "ai_center",
   "clients",
   "missions",
   "review_notes",
@@ -74,6 +75,7 @@ export type ActionId = (typeof ACTIONS)[number];
 export type PosteId = (typeof POSTES)[number];
 
 export const MODULE_LABELS: Record<ModuleId, string> = {
+  ai_center: "AI Center",
   clients: "Clients",
   missions: "Missions",
   review_notes: "Notes de revue",
@@ -642,7 +644,13 @@ export function buildDisplayedPermissionsMap(
   (dbRows || []).forEach((row) => {
     if (!row?.role || row.role === SUPER_ADMIN_ROLE) return;
     if (row.permissions && typeof row.permissions === "object") {
-      map[row.role] = row.permissions as RolePermissions;
+      const defaults = getPermissionsForRole(row.role);
+      map[row.role] = Object.fromEntries(
+        MODULES.map((module) => [
+          module,
+          (row.permissions as RolePermissions)[module] ?? defaults[module],
+        ]),
+      ) as RolePermissions;
     }
   });
   return map;
@@ -677,6 +685,11 @@ export function hasPermission(
   if (!user) return false;
 
   if (user.role === SUPER_ADMIN_ROLE) return true;
+
+  if (module === "ai_center") {
+    if (!user.role || user.role === "" || user.role === "user") return false;
+    return cellAllows(getEffectivePermissionMatrix(), user.role, module, action);
+  }
 
   if (isDemoMode()) return action === "view";
 
@@ -744,7 +757,11 @@ export function diffDisplayedAgainstExcelDefaults(
 export function getPermissionsForRole(role: string): RolePermissions {
   if (role === SUPER_ADMIN_ROLE) return fullRolePermissions();
   const perms = PERMISSION_MATRIX[role];
-  return perms ? structuredClone(perms) : emptyRolePermissions();
+  if (!perms) return emptyRolePermissions();
+  const defaults = emptyRolePermissions();
+  return Object.fromEntries(
+    MODULES.map((module) => [module, structuredClone(perms[module] ?? defaults[module])]),
+  ) as RolePermissions;
 }
 
 export function hasAtLeastOnePermission(perms: RolePermissions | null | undefined): boolean {
@@ -767,6 +784,7 @@ export function isRolePermissionsShape(value: unknown): value is RolePermissions
 // NAVIGATION MAPPING
 // ============================================================
 export const NAV_ITEM_MODULE: Record<string, ModuleId> = {
+  "ai-center": "ai_center",
   "note-de-frais": "notes_frais",
   resources: "ressources_internes",
   stock: "stock",

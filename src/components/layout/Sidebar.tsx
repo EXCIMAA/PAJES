@@ -84,13 +84,12 @@ export function Sidebar({
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { can, role } = usePermission();
+  const { can } = usePermission();
   const hasBIVisibility = BI_MODULES.some((module) => can(module, "view"));
 
   const visibleNavItems = NAV_ITEMS.map((section) => ({
     ...section,
     items: section.items.filter((item) => {
-      if (item.id === "ai-center") return role === "super_admin";
       const module = NAV_ITEM_MODULE[item.id];
       if (!module) return true;
       return can(module, "view");
