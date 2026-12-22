@@ -539,6 +539,11 @@ PERMISSION_MATRIX: PermissionMatrix = {
     },
 }
 
+# Keep each hardcoded role complete as MODULE enums evolve. New modules default
+# to no access unless they are explicitly granted in a role dictionary.
+for _role_permissions in PERMISSION_MATRIX.values():
+    _role_permissions.setdefault("ai_center", dict(NONE))
+
 
 def get_default_permissions_for_role(role: str) -> dict[str, ModulePermissions]:
     if role == SUPER_ADMIN_ROLE:

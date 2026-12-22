@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Bot,
@@ -35,6 +35,8 @@ interface ChatMessage {
   model?: string;
 }
 
+const ACTIVE_CONVERSATION_KEY = "pajes_ai_active_conversation";
+
 function getErrorMessage(error: unknown, notFoundMessage: string): string {
   if (error instanceof ApiError && error.status === 404) return notFoundMessage;
   return error instanceof Error ? error.message : String(error);
@@ -60,6 +62,11 @@ export default function AICenterPage() {
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState("");
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, chatLoading]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -73,10 +80,12 @@ export default function AICenterPage() {
       ]);
       setData({ providers, models, agents });
       setError("");
-      setSelectedProviderId((current) =>
-        providers.some((provider) => provider.id === current && provider.is_active)
-          ? current
-          : providers.find((provider) => provider.is_active)?.id ?? "",
+      const activeProviders = providers.filter((provider) => provider.is_active);
+      setSelectedProviderId(
+        activeProviders.find((provider) => provider.provider_type === "ollama")?.id ??
+          activeProviders.find((provider) => provider.is_default)?.id ??
+          activeProviders[0]?.id ??
+          "",
       );
       setSelectedAgent((current) =>
         agents.some((agent) => agent.code === current && agent.is_active)
@@ -93,8 +102,28 @@ export default function AICenterPage() {
   useEffect(() => {
     if (canViewAICenter) {
       void loadData();
-      void aiCenterApi.getConversations()
-        .then(setConversations)
+      void aiCenterApi
+        .getConversations()
+        .then(async (items) => {
+          setConversations(items);
+          const savedId = localStorage.getItem(ACTIVE_CONVERSATION_KEY);
+          const selected =
+            items.find((item) => item.id === savedId) ??
+            items[0];
+          if (!selected) return;
+          const conversation = await aiCenterApi.getConversation(selected.id);
+          setConversationId(conversation.id);
+          localStorage.setItem(ACTIVE_CONVERSATION_KEY, conversation.id);
+          setMessages(
+            conversation.messages.map((message) => ({
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              provider: message.provider ?? undefined,
+              model: message.model_key ?? undefined,
+            })),
+          );
+        })
         .catch(() => setConversations([]));
     }
   }, [canViewAICenter, loadData]);
@@ -103,6 +132,7 @@ export default function AICenterPage() {
     if (!id) {
       setConversationId("");
       setMessages([]);
+      localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
       return;
     }
     setLoadingConversation(true);
@@ -110,6 +140,7 @@ export default function AICenterPage() {
     try {
       const conversation = await aiCenterApi.getConversation(id);
       setConversationId(conversation.id);
+      localStorage.setItem(ACTIVE_CONVERSATION_KEY, conversation.id);
       setMessages(
         conversation.messages.map((message) => ({
           id: message.id,
@@ -120,6 +151,9 @@ export default function AICenterPage() {
         })),
       );
     } catch (loadFailure) {
+      if (loadFailure instanceof ApiError && loadFailure.status === 404) {
+        localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
+      }
       setChatError(getErrorMessage(loadFailure, t("aiCenter.backendNotFound")));
     } finally {
       setLoadingConversation(false);
@@ -214,6 +248,7 @@ export default function AICenterPage() {
         conversationId || undefined,
       );
       setConversationId(response.conversation_id);
+      localStorage.setItem(ACTIVE_CONVERSATION_KEY, response.conversation_id);
       void aiCenterApi.getConversations().then(setConversations).catch(() => {});
       setMessages((current) => [
         ...current,
@@ -227,6 +262,25 @@ export default function AICenterPage() {
       ]);
     } catch (chatFailure) {
       setChatError(getErrorMessage(chatFailure, t("aiCenter.backendNotFound")));
+      void aiCenterApi
+        .getConversations()
+        .then(async (items) => {
+          setConversations(items);
+          const latest = items[0];
+          if (!latest) return;
+          const conversation = await aiCenterApi.getConversation(latest.id);
+          setConversationId(conversation.id);
+          setMessages(
+            conversation.messages.map((message) => ({
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              provider: message.provider ?? undefined,
+              model: message.model_key ?? undefined,
+            })),
+          );
+        })
+        .catch(() => {});
     } finally {
       setChatLoading(false);
     }
@@ -249,6 +303,12 @@ export default function AICenterPage() {
     data?.agents.filter((agent) => agent.is_active) ?? [];
   const activeProviders =
     data?.providers.filter((provider) => provider.is_active) ?? [];
+  const providerOptions =
+    (data?.providers ?? []).sort((a, b) => {
+      const priority = (provider: AIProvider) =>
+        provider.provider_type === "ollama" ? 0 : provider.is_default ? 1 : 2;
+      return priority(a) - priority(b);
+    });
   const currentProvider = activeProviders.find(
     (provider) => provider.id === selectedProviderId,
   );
@@ -288,11 +348,33 @@ export default function AICenterPage() {
             onClick={() => {
               setConversationId("");
               setMessages([]);
+              localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
             }}
             className="rounded-xl border border-app bg-app-secondary px-3 py-2 text-sm font-medium text-app-primary"
           >
             New
           </button>
+          {conversationId && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm("Delete this conversation and all its messages?")) return;
+                try {
+                  await aiCenterApi.deleteConversation(conversationId);
+                  localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
+                  setConversationId("");
+                  setMessages([]);
+                  const items = await aiCenterApi.getConversations();
+                  setConversations(items);
+                } catch (deleteFailure) {
+                  setChatError(getErrorMessage(deleteFailure, t("aiCenter.backendNotFound")));
+                }
+              }}
+              className="rounded-xl border border-rose-500/40 bg-app-secondary px-3 py-2 text-sm font-medium text-rose-600"
+            >
+              Delete
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void loadData()}
@@ -427,6 +509,7 @@ export default function AICenterPage() {
               </div>
             </div>
           )}
+          <div ref={messagesEndRef} />
         </div>
 
         <form onSubmit={submitPrompt} className="border-t border-app p-4 sm:p-5">
@@ -437,6 +520,12 @@ export default function AICenterPage() {
             id="ai-center-prompt"
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
             maxLength={32000}
             rows={3}
             required
@@ -473,15 +562,20 @@ export default function AICenterPage() {
               <select
                 value={selectedProviderId}
                 onChange={(event) => setSelectedProviderId(event.target.value)}
-                disabled={!activeProviders.length}
+                disabled={!providerOptions.length}
                 className="w-full rounded-lg border border-app bg-app-tertiary px-3 py-2.5 text-sm text-app-primary disabled:opacity-60"
               >
-                {activeProviders.map((provider) => (
-                  <option key={provider.id} value={provider.id}>
+                {providerOptions.map((provider) => (
+                  <option
+                    key={provider.id}
+                    value={provider.id}
+                    disabled={!provider.is_active}
+                  >
                     {provider.display_name}
+                    {!provider.is_active ? " — non configuré/inactif" : ""}
                   </option>
                 ))}
-                {!activeProviders.length && (
+                {!providerOptions.length && (
                   <option value="">{t("aiCenter.noActiveProviders")}</option>
                 )}
               </select>

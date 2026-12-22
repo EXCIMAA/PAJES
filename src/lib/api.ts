@@ -135,6 +135,9 @@ function errorMessage(status: number, detail: unknown): string {
     if (typeof detail === "string" && detail.trim()) return detail;
     return statusMessages[503];
   }
+  if (status === 500 && typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
   if ([429, 500].includes(status)) return statusMessages[status];
 
   if (typeof detail === "string" && detail.trim()) return detail;

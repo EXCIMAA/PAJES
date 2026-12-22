@@ -340,6 +340,190 @@ def test_cash_context_computes_read_only_flow_without_assuming_currency(
     assert movement["currency"] == "Not stored in the cash source."
 
 
+def test_expense_context_includes_server_side_comprehensive_analysis(test_db: Session):
+    metadata = MetaData()
+    reports = Table(
+        "expense_reports",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("reference", String),
+        Column("status", String),
+        Column("collaborateur_id", String),
+        Column("collaborateur_name", String),
+        Column("mission_id", String),
+        Column("client_id", String),
+        Column("total_ttc", Numeric(12, 2)),
+        Column("created_at", DateTime),
+    )
+    lines = Table(
+        "expense_lines",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("expense_report_id", String),
+        Column("category", String),
+        Column("designation", String),
+        Column("montant_ht", Numeric(12, 2)),
+        Column("devise", String),
+    )
+    metadata.create_all(test_db.get_bind())
+    test_db.execute(
+        reports.insert(),
+        [
+            {
+                "id": "report-1",
+                "reference": "NF-1",
+                "status": "valide",
+                "collaborateur_id": "person-1",
+                "collaborateur_name": "Alice",
+                "mission_id": "mission-1",
+                "client_id": "client-1",
+                "total_ttc": 120,
+                "created_at": datetime(2026, 1, 1),
+            },
+            {
+                "id": "report-2",
+                "reference": "NF-2",
+                "status": "soumis",
+                "collaborateur_id": "person-2",
+                "collaborateur_name": "Bob",
+                "mission_id": "mission-1",
+                "client_id": "client-2",
+                "total_ttc": 80,
+                "created_at": datetime(2026, 1, 2),
+            },
+        ],
+    )
+    test_db.execute(
+        lines.insert(),
+        [
+            {
+                "id": "line-1",
+                "expense_report_id": "report-1",
+                "category": "Transport",
+                "designation": "Taxi",
+                "montant_ht": 100,
+                "devise": "XAF",
+            },
+            {
+                "id": "line-2",
+                "expense_report_id": "report-2",
+                "category": "Hébergement",
+                "designation": "Hotel",
+                "montant_ht": 70,
+                "devise": "XAF",
+            },
+        ],
+    )
+    test_db.commit()
+
+    context = AIReadContextService(test_db, "super_admin").build_context(
+        "Analyze all expense reports"
+    )
+    parsed = json.loads(context or "[]")
+    expenses = next(section for section in parsed if section["domain"] == "notes de frais")
+    analysis = expenses["server_side_expense_analysis"]
+
+    assert analysis["available"] is True
+    assert analysis["report_count"] == 2
+    assert analysis["expense_line_count"] == 2
+    assert float(analysis["line_totals"]["XAF"]) == 170
+    assert {item["value"] for item in analysis["breakdown"]["status"]} == {
+        "valide",
+        "soumis",
+    }
+
+
+def test_mission_and_stock_context_are_available_for_authorized_users(test_db: Session):
+    metadata = MetaData()
+    missions = Table(
+        "missions",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("code", String),
+        Column("subject", String),
+        Column("status", String),
+        Column("progress", Numeric(5, 2)),
+        Column("created_at", DateTime),
+    )
+    stock = Table(
+        "stock",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("sku", String),
+        Column("name", String),
+        Column("quantity", Numeric(12, 2)),
+        Column("unit_price", Numeric(12, 2)),
+        Column("status", String),
+    )
+    metadata.create_all(test_db.get_bind())
+    test_db.execute(
+        missions.insert(),
+        {
+            "id": "mission-1",
+            "code": "M-001",
+            "subject": "Audit",
+            "status": "ongoing",
+            "progress": 50,
+            "created_at": datetime(2026, 1, 1),
+        },
+    )
+    test_db.execute(
+        stock.insert(),
+        {
+            "id": "stock-1",
+            "sku": "SKU-001",
+            "name": "Printer",
+            "quantity": 12,
+            "unit_price": 100,
+            "status": "available",
+        },
+    )
+    test_db.commit()
+
+    context = AIReadContextService(
+        test_db, "super_admin"
+    ).build_context("Show mission M-001 and inventory stock SKU-001")
+    parsed = json.loads(context or "[]")
+
+    assert {section["domain"] for section in parsed} >= {"missions", "stock"}
+    assert any(
+        record.get("code") == "M-001"
+        for section in parsed
+        if section["domain"] == "missions"
+        for record in section.get("matching_records", [])
+    )
+    assert any(
+        record.get("sku") == "SKU-001"
+        for section in parsed
+        if section["domain"] == "stock"
+        for record in section.get("matching_records", [])
+    )
+
+
+def test_cross_module_overview_is_permission_filtered(test_db: Session):
+    clients = _client_table(test_db)
+    test_db.execute(
+        clients.insert(),
+        {
+            "id": "client-1",
+            "name": "Acme",
+            "client_code": "ACME-1",
+            "status": "active",
+        },
+    )
+    test_db.commit()
+
+    context = AIReadContextService(test_db, "super_admin").build_context(
+        "Give me a company overview"
+    )
+    parsed = json.loads(context or "[]")
+    overview = parsed[0]["server_side_summary"]
+
+    assert parsed[0]["domain"] == "cross-module overview"
+    assert overview["modules"]["clients"]["record_count"] == 1
+    assert overview["modules"]["clients"]["available"] is True
+
+
 def test_profitability_uses_only_permitted_invoice_and_expense_data(test_db: Session):
     metadata = MetaData()
     invoices = Table(

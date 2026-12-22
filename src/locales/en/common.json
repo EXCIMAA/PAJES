@@ -175,7 +175,7 @@
     "promptPlaceholder": "Write your message...",
     "send": "Send",
     "generating": "Generating response...",
-    "secureKeys": "API keys stay on the server and are never sent to the browser."
+    "secureKeys": ""
   },
   "common": {
     "save": "Save",

@@ -106,11 +106,13 @@ export const aiCenterApi = {
         history,
         conversation_id,
       },
-      { timeoutMs: 130_000 },
+      { timeoutMs: 300_000 },
     ),
   getConversations: () => api.get<AIConversation[]>("/ai/conversations"),
   getConversation: (conversationId: string) =>
     api.get<AIConversationDetail>(
       `/ai/conversations/${encodeURIComponent(conversationId)}`,
     ),
+  deleteConversation: (conversationId: string) =>
+    api.delete<void>(`/ai/conversations/${encodeURIComponent(conversationId)}`),
 };

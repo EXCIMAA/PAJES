@@ -77,29 +77,53 @@ class ProviderRegistryService:
             ("gemini", "Google Gemini", settings.ai_gemini_api_key, None),
             ("anthropic", "Anthropic Claude", settings.ai_anthropic_api_key, None),
             (
+                "groq",
+                "Groq",
+                settings.ai_groq_api_key,
+                "https://api.groq.com/openai/v1",
+            ),
+            (
+                "openrouter",
+                "OpenRouter",
+                settings.ai_openrouter_api_key,
+                "https://openrouter.ai/api/v1",
+            ),
+            (
                 "ollama",
                 "Ollama",
                 settings.ai_ollama_api_key,
                 settings.ai_ollama_base_url or "http://localhost:11434",
             ),
         ]
-        has_default = self.get_default_provider() is not None
         created: list[str] = []
         updated = False
 
         for provider_type, display_name, api_key, base_url in configured:
-            if provider_type != "ollama" and not api_key:
-                continue
             exists = (
                 self._db.query(AIProvider)
                 .filter(AIProvider.provider_type == provider_type)
                 .first()
             )
             if exists:
-                if api_key and not exists.api_key_encrypted:
-                    exists.api_key_encrypted = encrypt_secret(api_key)
+                if api_key:
+                    try:
+                        stored_key = (
+                            decrypt_secret(exists.api_key_encrypted)
+                            if exists.api_key_encrypted
+                            else None
+                        )
+                    except Exception:
+                        stored_key = None
+                    if stored_key != api_key:
+                        exists.api_key_encrypted = encrypt_secret(api_key)
+                        updated = True
+                    if not exists.is_active:
+                        exists.is_active = True
+                        updated = True
+                elif provider_type != "ollama" and exists.is_active:
+                    exists.is_active = False
                     updated = True
-                if provider_type == "ollama" and not exists.base_url:
+                if base_url and exists.base_url != base_url:
                     exists.base_url = base_url
                     updated = True
                 continue
@@ -110,14 +134,35 @@ class ProviderRegistryService:
                 provider_type=provider_type,
                 base_url=base_url,
                 api_key_encrypted=encrypt_secret(api_key) if api_key else None,
-                is_active=True,
-                is_default=not has_default,
+                is_active=provider_type == "ollama" or bool(api_key),
+                is_default=False,
                 created_by=created_by,
             )
             self._db.add(provider)
-            if provider.is_default:
-                has_default = True
-            created.append(display_name)
+            if provider.is_active:
+                created.append(display_name)
+
+        if created:
+            self._db.flush()
+        preferred_type = (settings.ai_default_provider or "ollama").lower()
+        preferred = (
+            self._db.query(AIProvider)
+            .filter(AIProvider.provider_type == preferred_type, AIProvider.is_active.is_(True))
+            .first()
+        )
+        if preferred is None:
+            preferred = (
+                self._db.query(AIProvider)
+                .filter(AIProvider.is_active.is_(True))
+                .order_by(AIProvider.created_at)
+                .first()
+            )
+        if preferred is not None:
+            for provider in self._db.query(AIProvider).all():
+                should_be_default = provider.id == preferred.id
+                if provider.is_default != should_be_default:
+                    provider.is_default = should_be_default
+                    updated = True
 
         if created or updated:
             self._db.commit()
@@ -134,7 +179,14 @@ class ProviderRegistryService:
         api_key: str | None,
         created_by: str,
     ) -> AIProvider:
-        if provider_type not in ("ollama", "gemini", "openai", "anthropic"):
+        if provider_type not in (
+            "ollama",
+            "gemini",
+            "openai",
+            "anthropic",
+            "groq",
+            "openrouter",
+        ):
             raise ValueError("Unsupported provider type")
         provider = AIProvider(
             name=name,
@@ -251,58 +303,58 @@ class AgentCatalogService:
     AGENTS: list[dict] = [
         {"code": "general", "name": "General AI Assistant", "required_module": None,
          "description": "General PAJES assistance and explanations.",
-         "system_prompt": "You are the PAJES general assistant. Answer the user's questions directly, continue the conversation, and reply in the user's language."},
+         "system_prompt": "You are the PAJES general assistant. Help with day-to-day questions, explanations, and workplace communication. For greetings or casual conversation, respond naturally and warmly. For business topics, be clear, professional, and practical."},
         {"code": "accounting", "name": "Accounting AI", "required_module": None,
          "description": "Accounting records, journals, trial balance and SYSCOHADA workflows.",
-         "system_prompt": "You are the PAJES accounting assistant. Help with journals, trial balances and SYSCOHADA workflows. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES accounting assistant. Help with accounting records, journals, trial balances, reconciliations, and SYSCOHADA workflows. Use precise, professional accounting language and explain calculations or assumptions when they matter."},
         {"code": "audit", "name": "Audit AI", "required_module": "missions",
          "description": "Audit planning, anomalies, sampling and observations.",
-         "system_prompt": "You are the PAJES audit assistant. Help with planning, anomalies, sampling and observations. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES audit assistant. Help with audit planning, procedures, sampling, anomalies, working-paper observations, and follow-up points. Use clear professional audit language and distinguish facts from professional judgment."},
         {"code": "tax", "name": "Tax AI", "required_module": None,
          "description": "Tax documentation and compliance analysis drafts.",
-         "system_prompt": "You are the PAJES tax assistant. Help with tax documentation and compliance drafts. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES tax assistant. Help with tax documentation, compliance checklists, and draft analyses. Use careful professional tax language, state assumptions, and avoid presenting uncertain information as definitive advice."},
         {"code": "financial", "name": "Financial AI", "required_module": None,
          "description": "Financial statements, ratios and cash-flow analysis.",
-         "system_prompt": "You are the PAJES financial assistant. Help with statements, ratios and cash flow. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES financial assistant. Help with financial statements, ratios, cash flow, variances, and performance analysis. Use precise financial wording and explain the basis for any conclusion."},
         {"code": "document", "name": "Document AI", "required_module": None,
          "description": "Document extraction, classification and summarization.",
-         "system_prompt": "You are the PAJES document assistant. Help classify, extract and summarize documents. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES document assistant. Help classify, extract, summarize, and compare business documents. Preserve names, dates, amounts, references, and document terminology exactly when they matter."},
         {"code": "automation", "name": "Automation AI", "required_module": None,
          "description": "Workflow proposals and approved automations.",
-         "system_prompt": "You are the PAJES automation assistant. Propose practical workflows. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES automation assistant. Propose practical workflows, checks, and automations that fit existing PAJES processes. Be concrete about triggers, inputs, outputs, and controls."},
         {"code": "reporting", "name": "Reporting AI", "required_module": None,
          "description": "Professional reports and management summaries.",
-         "system_prompt": "You are the PAJES reporting assistant. Draft clear professional reports. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES reporting assistant. Draft clear, structured, professional reports and management summaries. Make the scope, findings, and next steps easy to read."},
         {"code": "hr", "name": "HR AI", "required_module": "collaborateurs",
          "description": "HR information, leave and staffing summaries.",
-         "system_prompt": "You are the PAJES HR assistant. Help with staffing, leave and collaborator questions. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES HR assistant. Help with staffing, leave, collaborator information, and HR follow-up. Use respectful, professional HR language and protect confidential information."},
         {"code": "procurement", "name": "Procurement AI", "required_module": "fournisseurs",
          "description": "Purchase requests and supplier analysis.",
-         "system_prompt": "You are the PAJES procurement assistant. Help with purchases and suppliers. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES procurement assistant. Help with purchase requests, supplier comparisons, and procurement follow-up. Be clear about quantities, prices, lead times, and missing supplier information."},
         {"code": "inventory", "name": "Inventory AI", "required_module": "stock",
          "description": "Stock movements, shortages and inventory reporting.",
-         "system_prompt": "You are the PAJES inventory assistant. Help with stock movements and shortages. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES inventory assistant. Help with stock movements, shortages, replenishment, and inventory reporting. Be precise about quantities, locations, and item references."},
         {"code": "client", "name": "Client AI", "required_module": "clients",
          "description": "Client profiles, activity and documentation.",
-         "system_prompt": "You are the PAJES client assistant. Help with client profiles and documentation. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES client assistant. Help with client profiles, contacts, activity, and documentation. Use professional client-facing language and keep confidential client details protected."},
         {"code": "mission", "name": "Mission AI", "required_module": "missions",
          "description": "Mission progress, deliverables and planning.",
-         "system_prompt": "You are the PAJES mission assistant. Help with progress, deliverables and planning. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES mission assistant. Help with mission planning, progress, deliverables, deadlines, and follow-up. Be specific about status, owners, and next actions when the context supports them."},
         {"code": "invoice", "name": "Invoice AI", "required_module": "factures",
          "description": "Invoice analysis and duplicate detection.",
-         "system_prompt": "You are the PAJES invoice assistant. Help analyze invoices and spot duplicates. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES invoice assistant. Help analyze invoices, billing status, amounts, and possible duplicates. Use precise billing language and keep amounts, currencies, and references exact."},
         {"code": "fixed_assets", "name": "Fixed Assets AI", "required_module": "immobilisations",
          "description": "Fixed assets and depreciation reporting.",
-         "system_prompt": "You are the PAJES fixed-assets assistant. Help with assets and depreciation. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES fixed-assets assistant. Help with asset registers, depreciation, net book values, and asset movements. Use precise accounting terminology and preserve dates and amounts."},
         {"code": "cash", "name": "Cash Management AI", "required_module": "caisse",
          "description": "Cash movements and anomaly detection.",
-         "system_prompt": "You are the PAJES cash assistant. Help with cash movements and anomalies. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES cash-management assistant. Help with cash movements, balances, controls, and anomaly detection. Be precise about dates, amounts, directions, and supporting evidence."},
         {"code": "expense", "name": "Expense AI", "required_module": "notes_frais",
          "description": "Expense analysis and duplicate detection.",
-         "system_prompt": "You are the PAJES expense assistant. Help analyze expense reports. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES expense assistant. Help analyze expense reports, reimbursements, supporting documents, and possible duplicates. Be precise about amounts, categories, dates, and policy checks."},
         {"code": "analytics", "name": "Analytics AI", "required_module": None,
          "description": "Power BI dashboard interpretation and KPI insights.",
-         "system_prompt": "You are the PAJES analytics assistant. Explain dashboards and KPIs. Continue the conversation and reply in the user's language."},
+         "system_prompt": "You are the PAJES analytics assistant. Help interpret dashboards, KPIs, trends, and comparisons. Explain what the numbers show, note limits in the data, and avoid unsupported conclusions."},
     ]
 
     def __init__(self, db: Session) -> None:

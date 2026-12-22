@@ -175,7 +175,7 @@
     "promptPlaceholder": "Écrivez votre message...",
     "send": "Envoyer",
     "generating": "Réponse en cours...",
-    "secureKeys": "Les clés API restent sur le serveur et ne sont jamais envoyées au navigateur."
+    "secureKeys": ""
   },
   "common": {
     "save": "Enregistrer",
@@ -501,13 +501,13 @@
   },
   "clients": {
     "title": "Clients",
-    "manage": "Gestion des clients internationaux",
-    "addClient": "Nouveau client",
-    "searchPlaceholder": "Rechercher...",
+    "manage": "Gérer les clients",
+    "addClient": "Ajouter un client",
+    "searchPlaceholder": "Rechercher un client...",
     "allCountries": "Tous les pays",
     "allNatures": "Toutes les natures",
     "noClients": "Aucun client",
-    "addFirstClient": "Ajoutez votre premier client.",
+    "addFirstClient": "Commencez par ajouter votre premier client.",
     "code": "Code",
     "name": "Nom",
     "country": "Pays",
@@ -521,9 +521,14 @@
       "general": "Général",
       "juridiques": "Juridiques",
       "fiscales": "Fiscales",
-      "sociales": "Sociales & TNS",
+      "sociales": "Sociales",
       "etablissements": "Établissements"
-    }
+    },
+    "new": "Nouveau client",
+    "edit": "Modifier client",
+    "delete": "Supprimer ce client ?",
+    "errorLoading": "Erreur chargement clients",
+    "errorSaving": "Erreur sauvegarde"
   },
   "findings": {
     "title": "Constats",
@@ -572,7 +577,13 @@
     "progress": "Progression",
     "items": "{{count}} élément(s)",
     "steps": "Étapes du processus",
-    "unassigned": "Non assigné"
+    "unassigned": "Non assigné",
+    "new": "Nouvelle mission",
+    "delete": "Supprimer cette mission ?",
+    "started": "🚀 Mission démarrée",
+    "completed": "✅ Mission terminée",
+    "errorLoading": "Erreur chargement",
+    "errorDeleting": "Erreur suppression"
   },
   "workingPapers": {
     "title": "Documents de travail",
@@ -591,7 +602,10 @@
     "fileSize": "Taille du fichier",
     "currentVersion": "Version actuelle",
     "uploadedBy": "Téléversé par",
-    "versionHistory": "Historique des versions"
+    "versionHistory": "Historique des versions",
+    "delete": "Supprimer définitivement ce document ?",
+    "errorUpload": "Erreur upload",
+    "errorDelete": "Erreur suppression"
   },
   "leave": {
     "title": "Congés",
@@ -616,7 +630,12 @@
     "hrApproval": "Approbation des RH",
     "approve": "Approuver",
     "reject": "Rejeter",
-    "totalDays": "Total jours"
+    "totalDays": "Total jours",
+    "request": "Demander un congé",
+    "hireDate": "Date d'embauche",
+    "updateDate": "Mettre à jour la date d'embauche",
+    "selectDate": "Veuillez sélectionner une date.",
+    "error": "Erreur : {{message}}"
   },
   "stock": {
     "title": "Stock",
@@ -634,7 +653,11 @@
     "value": "Valeur",
     "recordStockIn": "Enregistrer une entrée",
     "recordStockOut": "Enregistrer une sortie",
-    "createItemConfirm": "L'article « {{name}} » n'existe pas. Voulez-vous le créer ?"
+    "createItemConfirm": "L'article « {{name}} » n'existe pas. Voulez-vous le créer ?",
+    "selectFile": "Veuillez sélectionner un fichier",
+    "enterName": "Veuillez saisir un nom",
+    "creatingError": "Erreur création article : {{message}}",
+    "deletingError": "Erreur suppression"
   },
   "fixedAssets": {
     "title": "Immobilisations",
@@ -795,12 +818,28 @@
   },
   "reviewNotes": {
     "title": "Notes de revue",
-    "manage": "Gérez les notes de revue d'audit"
+    "manage": "Gérez les notes de revue d'audit",
+    "new": "Nouvelle note",
+    "delete": "Supprimer cette note ?",
+    "status": {
+      "open": "Ouvert",
+      "in_progress": "En cours",
+      "resolved": "Résolu"
+    },
+    "severity": {
+      "minor": "Mineur",
+      "significant": "Significatif",
+      "critical": "Critique"
+    },
+    "errorAdding": "Erreur ajout",
+    "errorCreating": "Erreur création",
+    "errorUpdating": "Erreur mise à jour",
+    "errorDeleting": "Erreur suppression"
   },
   "notifications": {
     "title": "Notifications",
     "manage": "Consultez toutes vos notifications",
-    "markAllRead": "Tout marquer comme lu",
+    "markAllRead": "Tout marquer lu",
     "clearAll": "Tout effacer",
     "empty": "Aucune notification",
     "emptyDescription": "Vous n'avez aucune notification pour le moment.",
@@ -821,7 +860,9 @@
       "working_paper": "Documents de travail",
       "finding": "Constats",
       "expense": "Notes de frais"
-    }
+    },
+    "retry": "Réessayer",
+    "error": "Erreur : {{message}}"
   },
   "profile": {
     "title": "Profil",
@@ -833,11 +874,20 @@
   },
   "resources": {
     "title": "Ressources internes",
-    "manage": "Accédez aux ressources internes du cabinet"
+    "manage": "Accédez aux ressources internes du cabinet",
+    "deletePermanently": "Supprimer définitivement",
+    "error": "Erreur : {{message}}"
   },
   "manuel": {
     "title": "Manuel",
-    "manage": "Documentation et procédures internes"
+    "manage": "Documentation et procédures internes",
+    "deleteIntervenant": "Supprimer cet intervenant ?",
+    "deleteClient": "Supprimer ce client ?",
+    "deleteMission": "Supprimer cette mission ?",
+    "deleteLine": "Supprimer cette ligne ?",
+    "selectFile": "Veuillez sélectionner un fichier Word (.docx ou .doc)",
+    "uploadSuccess": "Document importé avec succès !",
+    "error": "Erreur : {{message}}"
   },
   "auth": {
     "signIn": "Connexion",
@@ -992,60 +1042,6 @@
     "errorSaving": "Erreur sauvegarde",
     "errorUpload": "Erreur upload fichier"
   },
-  "clients": {
-    "title": "Clients",
-    "manage": "Gérer les clients",
-    "new": "Nouveau client",
-    "addClient": "Ajouter un client",
-    "edit": "Modifier client",
-    "editClient": "Modifier le client",
-    "newClient": "Nouveau client",
-    "delete": "Supprimer ce client ?",
-    "searchPlaceholder": "Rechercher un client...",
-    "allCountries": "Tous les pays",
-    "allNatures": "Toutes les natures",
-    "actions": "Actions",
-    "noClients": "Aucun client",
-    "addFirstClient": "Commencez par ajouter votre premier client.",
-    "code": "Code",
-    "name": "Nom",
-    "country": "Pays",
-    "nature": "Nature",
-    "manager": "Gérant",
-    "city": "Ville",
-    "errorLoading": "Erreur chargement clients",
-    "errorSaving": "Erreur sauvegarde",
-    "tabs": {
-      "general": "Général",
-      "juridiques": "Juridiques",
-      "fiscales": "Fiscales",
-      "sociales": "Sociales",
-      "etablissements": "Établissements"
-    }
-  },
-  "engagements": {
-    "title": "Missions",
-    "new": "Nouvelle mission",
-    "delete": "Supprimer cette mission ?",
-    "started": "🚀 Mission démarrée",
-    "completed": "✅ Mission terminée",
-    "errorLoading": "Erreur chargement",
-    "errorDeleting": "Erreur suppression"
-  },
-  "leave": {
-    "title": "Congés",
-    "request": "Demander un congé",
-    "hireDate": "Date d'embauche",
-    "updateDate": "Mettre à jour la date d'embauche",
-    "selectDate": "Veuillez sélectionner une date.",
-    "error": "Erreur : {{message}}"
-  },
-  "notifications": {
-    "title": "Notifications",
-    "markAllRead": "Tout marquer lu",
-    "retry": "Réessayer",
-    "error": "Erreur : {{message}}"
-  },
   "facture": {
     "title": "Factures",
     "new": "Nouvelle facture",
@@ -1067,42 +1063,6 @@
     "created": "Nouveau constat",
     "errorSaving": "Erreur sauvegarde"
   },
-  "reviewNotes": {
-    "title": "Notes de revue",
-    "new": "Nouvelle note",
-    "delete": "Supprimer cette note ?",
-    "status": {
-      "open": "Ouvert",
-      "in_progress": "En cours",
-      "resolved": "Résolu"
-    },
-    "severity": {
-      "minor": "Mineur",
-      "significant": "Significatif",
-      "critical": "Critique"
-    },
-    "errorAdding": "Erreur ajout",
-    "errorCreating": "Erreur création",
-    "errorUpdating": "Erreur mise à jour",
-    "errorDeleting": "Erreur suppression"
-  },
-  "resources": {
-    "title": "Ressources internes",
-    "deletePermanently": "Supprimer définitivement",
-    "error": "Erreur : {{message}}"
-  },
-  "workingPapers": {
-    "title": "Documents de travail",
-    "delete": "Supprimer définitivement ce document ?",
-    "errorUpload": "Erreur upload",
-    "errorDelete": "Erreur suppression"
-  },
-  "stock": {
-    "selectFile": "Veuillez sélectionner un fichier",
-    "enterName": "Veuillez saisir un nom",
-    "creatingError": "Erreur création article : {{message}}",
-    "deletingError": "Erreur suppression"
-  },
   "caisse": {
     "deleteRecord": "Supprimer cette pièce ?",
     "deletePiece": "Supprimer cette pièce ?",
@@ -1110,16 +1070,6 @@
   },
   "fournisseur": {
     "delete": "Supprimer ce fournisseur ?",
-    "error": "Erreur : {{message}}"
-  },
-  "manuel": {
-    "title": "Manuel",
-    "deleteIntervenant": "Supprimer cet intervenant ?",
-    "deleteClient": "Supprimer ce client ?",
-    "deleteMission": "Supprimer cette mission ?",
-    "deleteLine": "Supprimer cette ligne ?",
-    "selectFile": "Veuillez sélectionner un fichier Word (.docx ou .doc)",
-    "uploadSuccess": "Document importé avec succès !",
     "error": "Erreur : {{message}}"
   }
 }

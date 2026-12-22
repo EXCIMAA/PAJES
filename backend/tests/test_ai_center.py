@@ -20,8 +20,10 @@ from app.ai.providers import (
     AnthropicAdapter,
     GeminiAdapter,
     GenerationResult,
+    GroqAdapter,
     OllamaAdapter,
     OpenAIAdapter,
+    OpenRouterAdapter,
     ProviderError,
 )
 from app.ai.registry import ProviderRegistryService, decrypt_secret
@@ -114,10 +116,41 @@ class TestProviderRegistry:
         assert created == ["ChatGPT (OpenAI)", "Ollama"]
         openai = next(provider for provider in providers if provider.provider_type == "openai")
         assert openai.is_active is True
-        assert openai.is_default is True
+        assert openai.is_default is False
         assert openai.api_key_encrypted != "test-openai-key"
         assert decrypt_secret(openai.api_key_encrypted) == "test-openai-key"
+        ollama = next(provider for provider in providers if provider.provider_type == "ollama")
+        assert ollama.is_default is True
         assert registry.bootstrap_from_environment(created_by=admin.id) == []
+
+    def test_environment_bootstrap_refreshes_existing_ollama_url_and_key(
+        self, test_db: Session, _users, monkeypatch
+    ):
+        admin = _users("env-refresh@test.com", "super_admin")
+        monkeypatch.setattr(settings, "ai_ollama_api_key", "old-proxy-token")
+        monkeypatch.setattr(
+            settings,
+            "ai_ollama_base_url",
+            "https://old.example",
+        )
+        registry = ProviderRegistryService(test_db)
+        registry.bootstrap_from_environment(created_by=admin.id)
+
+        monkeypatch.setattr(settings, "ai_ollama_api_key", "new-proxy-token")
+        monkeypatch.setattr(
+            settings,
+            "ai_ollama_base_url",
+            "https://ollama.excimaa.ca",
+        )
+        registry.bootstrap_from_environment(created_by=admin.id)
+
+        ollama = next(
+            provider
+            for provider in registry.list_providers()
+            if provider.provider_type == "ollama"
+        )
+        assert ollama.base_url == "https://ollama.excimaa.ca"
+        assert decrypt_secret(ollama.api_key_encrypted) == "new-proxy-token"
 
     def test_provider_model_discovery_returns_usable_model_ids(self, monkeypatch):
         response = Mock(status_code=200)
@@ -172,6 +205,10 @@ class TestProviderRegistry:
         openai = OpenAIAdapter().test_connectivity(
             base_url=None, api_key="test-key"
         )
+        groq = GroqAdapter.test_connectivity(base_url=None, api_key="test-key")
+        openrouter = OpenRouterAdapter.test_connectivity(
+            base_url=None, api_key="test-key"
+        )
 
         assert gemini.models[0] == "gemini-3.5-flash-lite"
         assert "gemini-2.5-flash-preview-tts" not in gemini.models
@@ -181,6 +218,9 @@ class TestProviderRegistry:
         assert "params" not in requests_seen[0][1]
         assert anthropic.models == ["claude-sonnet-4-5"]
         assert openai.models == ["gpt-4.1-mini"]
+        assert "groq" not in groq.detail
+        assert groq.ok is True
+        assert openrouter.ok is True
 
     def test_gemini_generation_uses_key_header_and_reports_retired_models(
         self, monkeypatch

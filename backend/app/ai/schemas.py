@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 class ProviderCreate(BaseModel):
     name: str = Field(min_length=1, max_length=50)
     display_name: str = Field(min_length=1, max_length=100)
-    provider_type: str = Field(pattern="^(ollama|gemini|openai|anthropic)$")
+    provider_type: str = Field(
+        pattern="^(ollama|gemini|openai|anthropic|groq|openrouter)$"
+    )
     base_url: str | None = None
     api_key: str | None = None
 

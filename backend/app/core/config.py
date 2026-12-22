@@ -128,6 +128,35 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("AI_OLLAMA_API_KEY", "OLLAMA_API_KEY"),
     )
+    ollama_access_client_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OLLAMA_ACCESS_CLIENT_ID", "AI_OLLAMA_ACCESS_CLIENT_ID"),
+    )
+    ollama_access_client_secret: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OLLAMA_ACCESS_CLIENT_SECRET", "AI_OLLAMA_ACCESS_CLIENT_SECRET"),
+    )
+    ai_groq_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AI_GROQ_API_KEY", "GROQ_API_KEY"),
+    )
+    ai_openrouter_api_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AI_OPENROUTER_API_KEY", "OPENROUTER_API_KEY"),
+    )
+    ollama_model: str | None = Field(default=None, validation_alias="OLLAMA_MODEL")
+    gemini_model: str | None = Field(default=None, validation_alias="GEMINI_MODEL")
+    openai_model: str | None = Field(default=None, validation_alias="OPENAI_MODEL")
+    anthropic_model: str | None = Field(default=None, validation_alias="ANTHROPIC_MODEL")
+    groq_model: str | None = Field(default=None, validation_alias="GROQ_MODEL")
+    openrouter_model: str | None = Field(
+        default=None,
+        validation_alias="OPENROUTER_MODEL",
+    )
+    ai_default_provider: str = Field(
+        default="ollama",
+        validation_alias=AliasChoices("AI_DEFAULT_PROVIDER", "OLLAMA_DEFAULT_PROVIDER"),
+    )
 
     # ── Power BI Embedded ──────────────────────────────────────────────────
     powerbi_tenant_id: str | None = None

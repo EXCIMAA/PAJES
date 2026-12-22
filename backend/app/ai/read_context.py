@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.permissions.enforcer import PermissionService
 from app.services.bi_service import BusinessIntelligenceService
+from app.services.business_analytics import BusinessAnalyticsService
 
 MAX_RECORDS_PER_DOMAIN = 5
 MAX_CONTEXT_CHARS = 12_000
@@ -170,6 +171,57 @@ SOURCES: dict[str, ReadSource] = {
         search_fields=("type", "destinataire", "recu_de", "motif", "lieu"),
         date_fields=("date_piece", "created_at"),
     ),
+    "missions": ReadSource(
+        label="missions",
+        module="missions",
+        tables=("weekly_missions", "missions"),
+        fields=(
+            "code", "reference", "subject", "title", "client_id",
+            "status", "progress", "start_date", "end_date", "created_at",
+        ),
+        search_fields=("code", "reference", "subject", "title", "client_id", "status"),
+        date_fields=("start_date", "end_date", "created_at"),
+    ),
+    "stock": ReadSource(
+        label="stock",
+        module="stock",
+        tables=("stock", "stock_items", "inventory_items"),
+        fields=(
+            "sku", "code", "name", "category", "quantity", "unit_price",
+            "remaining_value", "supplier_id", "location", "status",
+        ),
+        search_fields=("sku", "code", "name", "category", "supplier_id", "location"),
+        date_fields=("created_at",),
+        amount_fields=("remaining_value", "unit_price"),
+    ),
+    "suppliers": ReadSource(
+        label="fournisseurs",
+        module="fournisseurs",
+        tables=("fournisseurs", "suppliers"),
+        fields=("code", "name", "category", "status", "country", "created_at"),
+        search_fields=("code", "name", "category", "status", "country"),
+        date_fields=("created_at",),
+    ),
+    "purchases": ReadSource(
+        label="achats",
+        module="fournisseurs",
+        tables=("achats", "purchases", "approvisionnements"),
+        fields=("reference", "supplier_id", "date", "amount", "status", "created_at"),
+        search_fields=("reference", "supplier_id", "status"),
+        date_fields=("date", "created_at"),
+        amount_fields=("amount",),
+    ),
+    "leave": ReadSource(
+        label="congés",
+        module="conges",
+        tables=("leave_requests", "conges"),
+        fields=(
+            "employee_id", "start_date", "end_date", "status",
+            "manager_approval", "hr_approval", "created_at",
+        ),
+        search_fields=("employee_id", "status"),
+        date_fields=("start_date", "end_date", "created_at"),
+    ),
 }
 
 RELATED_SOURCES: dict[str, RelatedSource] = {
@@ -212,6 +264,10 @@ RELATED_SOURCES: dict[str, RelatedSource] = {
 }
 
 DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "cross_module": (
+        "company overview", "vue d'ensemble", "bilan financier",
+        "cross-module", "cross module", "all modules", "tous les modules",
+    ),
     "clients": ("client", "clients", "customer", "customers"),
     "collaborators": (
         "collaborateur",
@@ -256,6 +312,19 @@ DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
         "financial performance",
     ),
     "cash": ("caisse", "cash", "tresorerie", "liquidite", "liquidites"),
+    "missions": (
+        "mission", "missions", "engagement", "engagements",
+        "weekly mission", "mission hebdomadaire",
+    ),
+    "stock": ("stock", "inventory", "inventaire", "reorder", "rupture"),
+    "suppliers": ("supplier", "suppliers", "fournisseur", "fournisseurs"),
+    "purchases": (
+        "purchase", "purchases", "achat", "achats",
+        "approvisionnement", "approvisionnements", "procurement",
+    ),
+    "leave": (
+        "leave", "leave request", "conge", "conges", "absence",
+    ),
 }
 
 STOP_WORDS = {
@@ -354,6 +423,19 @@ class AIReadContextService:
         sections = []
 
         for domain in domains:
+            if domain == "cross_module":
+                sections.append(
+                    {
+                        "domain": "cross-module overview",
+                        "available": True,
+                        "server_side_summary": (
+                            BusinessAnalyticsService(
+                                self.db, self.role
+                            ).cross_module_summary()
+                        ),
+                    }
+                )
+                continue
             if domain == "profitability":
                 sections.append(self._profitability_context(year))
                 continue
@@ -482,8 +564,11 @@ class AIReadContextService:
         }
         if domain == "expenses":
             summary["amount_note"] = (
-                "Expense header totals have no currency field; line currency is included "
-                "only when available."
+                "Expense header totals and line totals are reported separately; "
+                "currencies are included only when stored by the source."
+            )
+            summary["server_side_expense_analysis"] = (
+                BusinessAnalyticsService(self.db, self.role).expense_report_analysis()
             )
         elif domain == "cash":
             summary["amount_note"] = (
